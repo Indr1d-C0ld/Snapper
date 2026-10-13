@@ -61,7 +61,7 @@ switch ($op) {
         $pdo->prepare(
             'UPDATE snapshots SET status=\'ready\', status_msg=?, done_at=CURRENT_TIMESTAMP,
              title=COALESCE(NULLIF(?,\'\'), title),
-             size_bytes=?, sha256=?, capture_ms=?, ots_status=?, diff_pct=? WHERE short=?'
+             size_bytes=?, sha256=?, capture_ms=?, ots_status=?, diff_pct=?, summary=COALESCE(?, summary) WHERE short=?'
         )->execute([
             (isset($in['warn']) && $in['warn'] !== '') ? mb_substr((string)$in['warn'], 0, 500) : null,
             $in['title']      ?? '',
@@ -70,6 +70,7 @@ switch ($op) {
             isset($in['capture_ms']) ? (int)$in['capture_ms'] : null,
             $in['ots_status']  ?? 'none',
             isset($in['diff_pct']) && $in['diff_pct'] !== '' ? (float)$in['diff_pct'] : null,
+            isset($in['summary']) && is_array($in['summary']) ? json_encode($in['summary'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null,
             $short,
         ]);
 

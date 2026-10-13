@@ -327,7 +327,7 @@ function wiki_known_revs(PDO $pdo, int $wikiPage): array
  * revisioni. Il worker la riconosce dal tipo e la affida a wiki-worker.php.
  * @return array{0:string,1:bool}  [short, avviata subito]
  */
-function wiki_enqueue(PDO $pdo, int $wikiPage, string $lang, string $title, array $revids, string $source = 'web'): array
+function wiki_enqueue(PDO $pdo, int $wikiPage, string $lang, string $title, array $revids, string $source = 'web', ?array $meta = null): array
 {
     $revids = array_values(array_unique(array_map('intval', $revids)));
     $short = safe_short(7);
@@ -336,8 +336,8 @@ function wiki_enqueue(PDO $pdo, int $wikiPage, string $lang, string $title, arra
     $pdo->beginTransaction();
     $pdo->prepare("INSERT INTO snapshots(short, url, title, status, source, kind) VALUES(?,?,?,'pending',?,'wiki')")
         ->execute([$short, wiki_article_url($lang, $title), $label, mb_substr($source, 0, 64)]);
-    $pdo->prepare('INSERT INTO wiki_jobs(short, wiki_page, revids) VALUES(?,?,?)')
-        ->execute([$short, $wikiPage, json_encode($revids)]);
+    $pdo->prepare('INSERT INTO wiki_jobs(short, wiki_page, revids, meta) VALUES(?,?,?,?)')
+        ->execute([$short, $wikiPage, json_encode($revids), $meta !== null ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null]);
     $pdo->commit();
     $started = with_queue_lock(
         fn() => spawn_worker_locked($short, wiki_article_url($lang, $title)),

@@ -48,6 +48,9 @@ $want = [
     // tipo di prova: 'page' (cattura di una pagina) o 'wiki' (revisioni di
     // una voce di Wikipedia, eseguita da wiki-worker.php)
     'kind'         => "TEXT DEFAULT 'page'",
+    // riepilogo dei cambiamenti rispetto alla versione precedente (JSON):
+    // sorveglianza di voci e siti, ricatture; lo legge il bot per gli avvisi
+    'summary'      => 'TEXT',
 ];
 foreach ($want as $name => $type) {
     if (!in_array($name, $have, true)) {
@@ -165,6 +168,42 @@ CREATE TABLE IF NOT EXISTS site_pages (
 )");
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_spages_short ON site_pages(short, type)");
 $pdo->exec("CREATE VIRTUAL TABLE IF NOT EXISTS site_pages_fts USING fts5(short UNINDEXED, url, title, body, tokenize='porter')");
+
+/* Fase 5: sorveglianza di voci e siti, impronta del testo delle pagine. */
+$addCol = function (string $table, string $col, string $type) use ($pdo): void {
+    $have = [];
+    foreach ($pdo->query("PRAGMA table_info($table)") as $r) {
+        $have[] = $r['name'];
+    }
+    if (!in_array($col, $have, true)) {
+        $pdo->exec("ALTER TABLE $table ADD COLUMN $col $type");
+        echo "+ colonna $table.$col\n";
+    }
+};
+$addCol('site_pages', 'text_hash', 'TEXT');   // sha1 del testo normalizzato: cambia solo se cambia il contenuto
+$addCol('wiki_jobs', 'meta', 'TEXT');         // contesto di un'acquisizione automatica (JSON)
+$pdo->exec("
+CREATE TABLE IF NOT EXISTS wiki_watches (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  wiki_page    INTEGER NOT NULL UNIQUE,
+  every_hours  INTEGER DEFAULT 6,
+  mode         TEXT DEFAULT 'last',          -- 'last': solo l'ultima revisione; 'all': tutte le nuove
+  last_check   DATETIME,
+  last_revid   INTEGER,
+  enabled      INTEGER DEFAULT 1,
+  created      DATETIME DEFAULT CURRENT_TIMESTAMP
+)");
+$pdo->exec("
+CREATE TABLE IF NOT EXISTS site_watches (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  url          TEXT NOT NULL,
+  options      TEXT NOT NULL,
+  every_hours  INTEGER DEFAULT 24,
+  last_short   TEXT,
+  last_run     DATETIME,
+  enabled      INTEGER DEFAULT 1,
+  created      DATETIME DEFAULT CURRENT_TIMESTAMP
+)");
 
 $pdo->exec("
 CREATE TABLE IF NOT EXISTS watches (

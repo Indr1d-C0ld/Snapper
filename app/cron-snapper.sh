@@ -38,6 +38,11 @@ foreach ($due as $w) {
 }
 '
 
+# 1b) voci di Wikipedia sorvegliate (accoda le revisioni nuove)
+[ -f "$APPDIR/wiki-watch.php" ] && "$PHP" "$APPDIR/wiki-watch.php" || true
+# 1c) siti sorvegliati (riaccoda il download con le stesse opzioni)
+[ -f "$APPDIR/site-watch.php" ] && "$PHP" "$APPDIR/site-watch.php" || true
+
 # 2) svuota la coda rispettando MAX_CONCURRENCY
 "$PHP" "$APPDIR/drain.php"
 

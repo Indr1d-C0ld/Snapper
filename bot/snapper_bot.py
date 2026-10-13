@@ -241,6 +241,56 @@ def render_brief(s):
     return f"{mark} {anchor(s, title[:80])}\n   <code>{e(s['short'])}</code> · {e(when)} UTC"
 
 
+def plink(path, label):
+    # collegamento a una pagina di Snapper (richiede l'accesso); senza indirizzo pubblico, niente link
+    if not PUBLIC_BASE or not path:
+        return ""
+    return f'<a href="{e(PUBLIC_BASE + path, quote=True)}">{e(label)}</a>'
+
+
+def render_change(s):
+    """Riepilogo dei cambiamenti trovati dalla sorveglianza di una voce o di un sito."""
+    m = s.get("summary") or {}
+    lines = []
+    if m.get("kind") == "wiki":
+        lines.append(f"📝 <b>«{e(m.get('title', ''))}»</b> è cambiata ({e(m.get('lang', ''))}.wikipedia)")
+        au = m.get("authors") or []
+        part = f"{m.get('edits', 0)} modifiche"
+        if au:
+            part += " · " + e(", ".join(au[:4])) + (f" e altri {len(au) - 4}" if len(au) > 4 else "")
+        if m.get("reverts"):
+            part += f" · {m['reverts']} revert"
+        lines.append(part)
+        lines.append(f"+{m.get('add', 0)} / −{m.get('del', 0)} parole" + (f" · {m['moved']} spostamenti" if m.get("moved") else ""))
+        if m.get("refs_add") or m.get("refs_rem"):
+            t = f"Fonti: +{m.get('refs_add', 0)} / −{m.get('refs_rem', 0)}"
+            if m.get("dom_gone"):
+                t += " · domini spariti: " + e(", ".join(m["dom_gone"][:5]))
+            lines.append(t)
+        if m.get("sec_add") or m.get("sec_rem"):
+            lines.append("Sezioni: " + e(", ".join([f"+{x}" for x in m.get("sec_add", [])] + [f"−{x}" for x in m.get("sec_rem", [])])[:300]))
+        if m.get("maint_add") or m.get("maint_rem"):
+            lines.append("⚠ Avvisi: " + e(", ".join([f"+{x}" for x in m.get("maint_add", [])] + [f"−{x}" for x in m.get("maint_rem", [])])))
+        if m.get("infobox"):
+            n = m["infobox"]
+            lines.append(f"Infobox: {n} " + ("campo cambiato" if n == 1 else "campi cambiati"))
+        shown = 0
+        for c in m.get("comments") or []:
+            # i commenti fatti solo del nome di sezione vuoto ("/* */") non dicono nulla
+            if c and re.sub(r"/\*\s*\*/", "", c).strip() and shown < 3:
+                lines.append(f"<i>«{e(c)}»</i>")
+                shown += 1
+    elif m.get("kind") == "site":
+        lines.append(f"🌐 <b>{e(m.get('host', host(s.get('url', ''))))}</b> è cambiato")
+        lines.append(f"Pagine: +{m.get('pages_add', 0)} nuove · −{m.get('pages_rem', 0)} sparite · {m.get('pages_chg', 0)} modificate"
+                     + (f" · {m['res_chg']} risorse cambiate" if m.get("res_chg") else ""))
+        for u in (m.get("examples") or [])[:4]:
+            lines.append(f"· {e(u)}")
+    link = plink(m.get("cmp"), "Confronta")
+    lines.append(f"Prova <code>{e(s['short'])}</code>" + (f" · {link}" if link else ""))
+    return "\n".join(lines)
+
+
 HELP = (
     "<b>Snapper</b> — archivio di prove\n\n"
     "Inoltrami o incollami un link: lo archivio e ti rispondo con l'impronta e la marcatura temporale.\n\n"
@@ -468,6 +518,11 @@ def poll_events(state):
                 edit(p["chat"], p["mid"], render_result(s))
             elif p:
                 send(p["chat"], render_result(s))
+            elif s.get("source") in ("wikiwatch", "sitewatch"):
+                if s["status"] == "error":
+                    broadcast("⚠ <b>Sorveglianza: acquisizione fallita</b>\n" + render_result(s))
+                elif s.get("summary"):
+                    broadcast(render_change(s))
             elif s.get("source") == "watch":
                 if s["status"] == "error":
                     broadcast(f"⚠ <b>Ricattura programmata fallita</b>\n" + render_result(s))

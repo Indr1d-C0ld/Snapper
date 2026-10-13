@@ -628,7 +628,7 @@ if (!$snap || !in_array($snap['kind'] ?? '', ['wiki', 'wikiexport'], true)) {
     fwrite(STDERR, "prova $short inesistente o non di tipo wiki\n");
     exit(2);
 }
-$s = $pdo->prepare('SELECT j.revids, p.* FROM wiki_jobs j JOIN wiki_pages p ON p.id = j.wiki_page WHERE j.short=?');
+$s = $pdo->prepare('SELECT j.revids, j.meta AS job_meta, p.* FROM wiki_jobs j JOIN wiki_pages p ON p.id = j.wiki_page WHERE j.short=?');
 $s->execute([$short]);
 $job = $s->fetch();
 $s->closeCursor();
@@ -868,6 +868,40 @@ try {
     $pdo->prepare('UPDATE wiki_pages SET updated=CURRENT_TIMESTAMP WHERE id=?')->execute([(int)$job['id']]);
     $pdo->commit();
 
+    /* 9b) sorveglianza: riepilogo dei cambiamenti rispetto alla revisione vista l'ultima volta */
+    $summary = null;
+    $jm = json_decode((string)($job['job_meta'] ?? ''), true) ?: [];
+    if (!empty($jm['prev'])) {
+        try {
+            $ps = $pdo->prepare("SELECT r.short FROM wiki_revisions r JOIN snapshots s ON s.short = r.short
+                                 WHERE r.wiki_page = ? AND r.revid = ? AND s.status = 'ready' LIMIT 1");
+            $ps->execute([(int)$job['id'], (int)$jm['prev']]);
+            $prevShort = $ps->fetch()['short'] ?? null;
+            $ps->closeCursor();
+            $cur = end($order);
+            if ($prevShort && (int)$cur['revid'] !== (int)$jm['prev']) {
+                $da = DATA_DIR . "/$prevShort/rev/" . (int)$jm['prev'];
+                $db = "$root/rev/" . (int)$cur['revid'];
+                $ca = wd_load_content($da);
+                $cb = wd_load_content($db);
+                $st = wd_blocks($ca ? wd_text_blocks($ca) : [], $cb ? wd_text_blocks($cb) : [], ['ws' => true, 'gran' => 'word'])['stats'];
+                $sx = wd_structure(wd_parse_json($da), wd_parse_json($db), $ca, $cb,
+                    (string)@file_get_contents("$da/wikitext.txt"), (string)$cur['content']);
+                $summary = ['kind' => 'wiki', 'page' => (int)$job['id'], 'title' => $title, 'lang' => $lang,
+                    'prev' => (int)$jm['prev'], 'cur' => (int)$cur['revid'], 'edits' => (int)($jm['edits'] ?? 0),
+                    'authors' => $jm['authors'] ?? [], 'reverts' => (int)($jm['reverts'] ?? 0), 'comments' => $jm['comments'] ?? [],
+                    'add' => $st['add'], 'del' => $st['del'], 'moved' => $st['moved'],
+                    'refs_add' => count($sx['refs']['add']), 'refs_rem' => count($sx['refs']['rem']), 'dom_gone' => array_slice($sx['refs']['dom_gone'], 0, 8),
+                    'sec_add' => array_slice($sx['sections']['add'], 0, 8), 'sec_rem' => array_slice($sx['sections']['rem'], 0, 8),
+                    'maint_add' => $sx['templates']['maint_add'], 'maint_rem' => $sx['templates']['maint_rem'],
+                    'infobox' => count($sx['infobox']['chg']) + count($sx['infobox']['add']) + count($sx['infobox']['rem']),
+                    'cmp' => '/snapper/wikicmp.php?page=' . (int)$job['id'] . '&a=' . (int)$jm['prev'] . '&b=' . (int)$cur['revid']];
+            }
+        } catch (Throwable $ex) {
+            wlog('riepilogo non calcolato: ' . $ex->getMessage());
+        }
+    }
+
     /* 10) prova conclusa (stesso canale del worker: FTS e confinamento di body_file) */
     $size = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $f) {
@@ -879,7 +913,7 @@ try {
     $payload = json_encode([
         'title' => '', 'size_bytes' => $size, 'sha256' => $manifestSha,
         'capture_ms' => (int)(microtime(true) * 1000) - $t0, 'ots_status' => $otsStatus,
-        'body_file' => "$root/text.txt", 'diff_pct' => '', 'warn' => implode('; ', $warn),
+        'body_file' => "$root/text.txt", 'diff_pct' => '', 'warn' => implode('; ', $warn), 'summary' => $summary,
     ]);
     $proc = proc_open([PHP_BINARY, __DIR__ . '/worker-db.php', 'ready', $short], [0 => ['pipe', 'r']], $pipes);
     if (!is_resource($proc)) {

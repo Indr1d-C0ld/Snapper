@@ -96,6 +96,9 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `app/sites.php` | Siti interi: modulo con profili e filtri, stima, avanzamento, dettaglio con ricerca |
 | `app/crawllib.php` | Siti interi: barriera anti-SSRF, ambito, filtri, trappole, riscrittura, WARC (solo include) |
 | `app/crawl-worker.php` | Siti interi: stima e cattura in background (solo CLI) |
+| `app/egress-proxy.py` | Siti interi: proxy filtrante per Chromium nella modalità JavaScript (solo CLI) |
+| `app/replay.php` | Visore WARC: ogni risposta così come è arrivata, in un riquadro isolato |
+| `app/wiki-watch.php`, `app/site-watch.php` | Sorveglianza di voci e siti, chiamati da `cron-snapper.sh` (solo CLI) |
 | `bot/snapper_bot.py` | bot Telegram dedicato (solo libreria standard Python) |
 | `bot/snapper-bot.service` | unità systemd con utente effimero e sandbox stretta |
 | `bot/bot.env.sample` | modello di `/etc/snapper/bot.env` |
@@ -129,7 +132,10 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 - `wiki_jobs` — revisioni richieste da un'acquisizione in coda.
 - `site_jobs`, `site_estimates` — opzioni delle catture di siti e risultati delle stime.
 - `site_pages` — ogni risorsa di un sito: URL, percorso locale, tipo, stato HTTP,
-  dimensione, SHA-256; `site_pages_fts` — ricerca nel testo delle pagine.
+  dimensione, SHA-256, impronta del testo (`text_hash`); `site_pages_fts` — ricerca
+  nel testo delle pagine.
+- `wiki_watches`, `site_watches` — voci e siti sorvegliati; `snapshots.summary` —
+  riepilogo dei cambiamenti rispetto alla versione precedente (JSON).
 
 Gli artefatti di ogni cattura stanno in `<DATA_DIR>/<short>/` e sono esposti
 pubblicamente come `/archives/<short>/` tramite un symlink.
@@ -284,6 +290,33 @@ l'indice CDXJ, l'indice delle pagine, `pagine.json`, il manifesto marcato e lo Z
 
 La coda ha due corsie: un sito alla volta, senza occupare i posti delle catture
 di pagina.
+
+## Sorveglianza, versioni, visore WARC, JavaScript
+
+**Voci sorvegliate.** Dal dossier di una voce: controllo ogni N ore. Se ci sono
+revisioni nuove vengono acquisite (solo l'ultima o tutte) e confrontate con quella
+vista l'ultima volta; il riepilogo (modifiche e autori, revert, parole, fonti e
+domini spariti, sezioni, avvisi di manutenzione, infobox) arriva nel bot con il
+collegamento al banco di confronto. Il primo controllo fissa solo il punto di partenza.
+
+**Siti sorvegliati e versioni.** Dal dettaglio di un sito: nuovo download ogni N ore
+con le stesse opzioni, confrontato con il precedente. Una pagina è «modificata» se ne
+cambia il **testo**, non il codice: date, token e numeri di versione inseriti dal
+server a ogni richiesta non contano. Il confronto mostra pagine nuove, sparite e
+cambiate, e le differenze del testo di ciascuna.
+
+**Visore WARC.** Ogni risposta così come il server l'ha inviata, con intestazioni e
+impronte ricalcolate, scaricabile come record grezzo. Il contenuto è mostrato in un
+riquadro con la stessa sandbox degli archivi (niente script, origine anonima); le sue
+risorse sono autorizzate da una firma con scadenza, non dalla sessione, e i
+collegamenti portano agli altri record del WARC.
+
+**Modalità JavaScript.** Per i siti costruiti dinamicamente: ogni pagina viene resa da
+Chromium, e ogni connessione del browser passa da `egress-proxy.py`, che applica le
+stesse regole del crawler (solo indirizzi pubblici, mai il server stesso, collegamento
+all'indirizzo verificato, porte web). Chromium non può né aggirare il proxy (anche il
+loopback passa da lì) né risolvere nomi da solo. Nel WARC restano la risposta
+originale e la pagina resa (record `conversion`).
 
 ## API e bot Telegram (opzionale)
 

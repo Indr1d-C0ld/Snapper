@@ -71,6 +71,37 @@ function wk_back(string $to, string $msg): never
 }
 
 /* -------------------------------------------------- acquisizione (POST) -- */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string)($_POST['act'] ?? ''), 'watch_')) {
+    // sorveglianza di una voce: crea / aggiorna, sospende o riattiva, elimina
+    csrf_check();
+    $wid = (int)($_POST['page'] ?? 0);
+    $act = (string)$_POST['act'];
+    $chk = $pdo->prepare('SELECT id FROM wiki_pages WHERE id=?');
+    $chk->execute([$wid]);
+    $exists = (bool)$chk->fetch();
+    $chk->closeCursor();
+    if (!$exists) wk_back('wiki.php', 'Voce non valida.');
+    if ($act === 'watch_save') {
+        $every = max(1, min(168, (int)($_POST['every_hours'] ?? 6)));
+        $mode = ($_POST['mode'] ?? 'last') === 'all' ? 'all' : 'last';
+        $pdo->prepare('INSERT INTO wiki_watches(wiki_page, every_hours, mode) VALUES(?,?,?)
+                       ON CONFLICT(wiki_page) DO UPDATE SET every_hours=excluded.every_hours, mode=excluded.mode, enabled=1')
+            ->execute([$wid, $every, $mode]);
+        audit('WIKI watch ip=' . client_ip() . " page=$wid every=$every mode=$mode");
+        wk_back("wiki.php?page=$wid", "Sorveglianza attiva: controllo ogni $every ore. Al primo controllo si fissa il punto di partenza; dal secondo, ogni cambiamento arriva nel bot.");
+    }
+    if ($act === 'watch_toggle') {
+        $pdo->prepare('UPDATE wiki_watches SET enabled = 1 - enabled WHERE wiki_page=?')->execute([$wid]);
+        wk_back("wiki.php?page=$wid", 'Sorveglianza aggiornata.');
+    }
+    if ($act === 'watch_del') {
+        $pdo->prepare('DELETE FROM wiki_watches WHERE wiki_page=?')->execute([$wid]);
+        audit('WIKI unwatch ip=' . client_ip() . " page=$wid");
+        wk_back("wiki.php?page=$wid", 'Sorveglianza rimossa. Le revisioni archiviate restano.');
+    }
+    wk_back("wiki.php?page=$wid", 'Azione sconosciuta.');
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $lang   = (string)($_POST['lang'] ?? '');
@@ -212,6 +243,32 @@ if (isset($_GET['page'])) {
         <a class="wk-btn ghost" href="<?= h(wiki_article_url($wp['lang'], $wp['title'])) ?>" target="_blank" rel="noopener noreferrer">Voce su Wikipedia ↗</a>
       </div>
     </div>
+
+    <?php
+    $ws = $pdo->prepare('SELECT * FROM wiki_watches WHERE wiki_page=?');
+    $ws->execute([$wid]);
+    $watch = $ws->fetch();
+    $ws->closeCursor();
+    ?>
+    <form method="post" action="wiki.php" class="wk-watch">
+      <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
+      <input type="hidden" name="page" value="<?= $wid ?>">
+      <span class="wk-watch-t"><?= $watch ? ($watch['enabled'] ? '👁 Sorvegliata' : '⏸ Sorveglianza in pausa') : 'Sorveglianza' ?></span>
+      <label>ogni <input type="number" name="every_hours" min="1" max="168" value="<?= (int)($watch['every_hours'] ?? 6) ?>" class="wk-n"> ore</label>
+      <label>acquisisci <select name="mode">
+        <option value="last" <?= ($watch['mode'] ?? 'last') === 'last' ? 'selected' : '' ?>>solo l'ultima revisione</option>
+        <option value="all" <?= ($watch['mode'] ?? '') === 'all' ? 'selected' : '' ?>>tutte le revisioni nuove (max <?= WIKI_MAX_REVS ?>)</option>
+      </select></label>
+      <button type="submit" name="act" value="watch_save"><?= $watch ? 'Aggiorna' : 'Sorveglia' ?></button>
+      <?php if ($watch): ?>
+        <button type="submit" name="act" value="watch_toggle" class="ghost"><?= $watch['enabled'] ? 'Sospendi' : 'Riattiva' ?></button>
+        <button type="submit" name="act" value="watch_del" class="danger">Rimuovi</button>
+        <span class="hint">ultimo controllo: <?= $watch['last_check'] ? h(ts_local($watch['last_check'])) : 'mai' ?><?= $watch['last_revid'] ? ' · ultima revisione vista ' . (int)$watch['last_revid'] : '' ?></span>
+      <?php else: ?>
+        <span class="hint">Snapper controlla la voce a intervalli; se cambia, archivia le revisioni nuove e il bot ti manda un riepilogo
+          (parole, fonti tolte, sezioni, avvisi) con il collegamento al confronto.</span>
+      <?php endif; ?>
+    </form>
 
     <?php if ($jobs): ?>
       <div class="wk-jobs">
@@ -434,6 +491,7 @@ if (isset($_GET['lang'], $_GET['title'])) {
 
 /* ======================================================= elenco ========= */
 $pages = $pdo->query("SELECT p.*, COUNT(DISTINCT r.revid) n, MAX(r.ts) last_rev,
+                             (SELECT enabled FROM wiki_watches w WHERE w.wiki_page = p.id) watched,
                              (SELECT MAX(s.ts) FROM wiki_jobs j JOIN snapshots s ON s.short = j.short WHERE j.wiki_page = p.id) last_job
                       FROM wiki_pages p LEFT JOIN wiki_revisions r ON r.wiki_page = p.id
                       GROUP BY p.id ORDER BY last_job DESC, p.title")->fetchAll();
@@ -466,7 +524,7 @@ $pages = $pdo->query("SELECT p.*, COUNT(DISTINCT r.revid) n, MAX(r.ts) last_rev,
     <tbody>
     <?php foreach ($pages as $p): ?>
       <tr>
-        <td><a href="wiki.php?page=<?= (int)$p['id'] ?>"><b><?= h($p['title']) ?></b></a></td>
+        <td><a href="wiki.php?page=<?= (int)$p['id'] ?>"><b><?= h($p['title']) ?></b></a><?= $p['watched'] !== null ? ' <span class="wk-b ' . ($p['watched'] ? 'ok' : '') . '" title="' . ($p['watched'] ? 'Sorvegliata' : 'Sorveglianza in pausa') . '">👁</span>' : '' ?></td>
         <td><?= h($p['lang']) ?></td>
         <td class="num"><?= (int)$p['n'] ?></td>
         <td class="nowrap"><?= $p['last_rev'] ? h(ts_local($p['last_rev'])) : '—' ?></td>

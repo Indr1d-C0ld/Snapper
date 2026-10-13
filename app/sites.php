@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 require __DIR__ . '/crawllib.php';
+require __DIR__ . '/wikidiff.php';      // motore di confronto del testo, condiviso con Wikipedia
 require_login();
 
 /* =========================================================================
@@ -38,6 +39,7 @@ function st_form_options(array $src, array $presets): array
         'types' => (array)($src['types'] ?? []), 'external' => $src['external'] ?? null,
         'traps' => !empty($src['traps']), 'robots' => !empty($src['robots']),
         'delay' => $src['delay'] ?? null, 'rate' => $src['rate'] ?? null, 'drop' => $src['drop'] ?? '',
+        'js' => !empty($src['js']), 'js_wait' => $src['js_wait'] ?? null,
     ]);
 }
 
@@ -66,6 +68,39 @@ if (isset($_GET['progress'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $act = (string)($_POST['act'] ?? '');
+
+    if (in_array($act, ['watch_save', 'watch_toggle', 'watch_del'], true)) {
+        $short = (string)($_POST['short'] ?? '');
+        $s = $pdo->prepare("SELECT s.url, j.options FROM snapshots s JOIN site_jobs j ON j.short = s.short WHERE s.short=? AND s.kind='site'");
+        $s->execute([$short]);
+        $src = $s->fetch();
+        $s->closeCursor();
+        if (!$src) st_back('sites.php', 'Sito non valido.');
+        $back = 'sites.php?site=' . rawurlencode($short);
+        if ($act === 'watch_save') {
+            $every = max(1, min(720, (int)($_POST['every_hours'] ?? 24)));
+            $ex = $pdo->prepare('SELECT id FROM site_watches WHERE url=?');
+            $ex->execute([$src['url']]);
+            $id = $ex->fetch()['id'] ?? null;
+            $ex->closeCursor();
+            if ($id) {
+                $pdo->prepare('UPDATE site_watches SET every_hours=?, options=?, enabled=1 WHERE id=?')->execute([$every, $src['options'], $id]);
+            } else {
+                // il download appena fatto vale come primo: il prossimo arriva fra $every ore
+                $pdo->prepare('INSERT INTO site_watches(url, options, every_hours, last_short, last_run) VALUES(?,?,?,?,CURRENT_TIMESTAMP)')
+                    ->execute([$src['url'], $src['options'], $every, $short]);
+            }
+            audit('SITE watch ip=' . client_ip() . " url={$src['url']} every=$every");
+            st_back($back, "Sorveglianza attiva: il sito viene riscaricato ogni $every ore con le stesse opzioni; i cambiamenti arrivano nel bot.");
+        }
+        if ($act === 'watch_toggle') {
+            $pdo->prepare('UPDATE site_watches SET enabled = 1 - enabled WHERE url=?')->execute([$src['url']]);
+            st_back($back, 'Sorveglianza aggiornata.');
+        }
+        $pdo->prepare('DELETE FROM site_watches WHERE url=?')->execute([$src['url']]);
+        audit('SITE unwatch ip=' . client_ip() . " url={$src['url']}");
+        st_back($back, 'Sorveglianza rimossa. Le versioni scaricate restano.');
+    }
 
     if ($act === 'cancel') {
         $short = (string)($_POST['short'] ?? '');
@@ -210,6 +245,94 @@ if (isset($_GET['est'])) {
     exit;
 }
 
+/* ======================================================= confronto ====== */
+if (isset($_GET['cmp'], $_GET['b'])) {
+    $sa = (string)$_GET['cmp'];
+    $sb = (string)$_GET['b'];
+    $get = function (string $sh) use ($pdo) {
+        $s = $pdo->prepare("SELECT * FROM snapshots WHERE short=? AND kind='site' AND status='ready'");
+        $s->execute([$sh]);
+        $r = $s->fetch();
+        $s->closeCursor();
+        return $r;
+    };
+    $A = $get($sa);
+    $B = $get($sb);
+    if (!$A || !$B) {
+        echo '<div class="empty">Versioni non trovate. <a href="sites.php">Torna ai siti</a>.</div></div>';
+        layout_foot();
+        exit;
+    }
+    $load = function (string $sh) use ($pdo): array {
+        $q = $pdo->prepare("SELECT url, local, title, sha256, text_hash FROM site_pages WHERE short=? AND type='html' AND note IS NULL");
+        $q->execute([$sh]);
+        $out = [];
+        foreach ($q as $r) $out[$r['url']] = $r;
+        return $out;
+    };
+    $pa = $load($sa);
+    $pb = $load($sb);
+    $add = array_diff_key($pb, $pa);
+    $rem = array_diff_key($pa, $pb);
+    $chg = [];
+    foreach (array_intersect_key($pb, $pa) as $u => $r) {
+        if (($pa[$u]['text_hash'] ?? $pa[$u]['sha256']) !== ($r['text_hash'] ?? $r['sha256'])) $chg[$u] = $r;
+    }
+    $link = fn(string $sh, ?string $local) => $local ? '/archives/' . rawurlencode($sh) . '/' . implode('/', array_map('rawurlencode', explode('/', $local))) : null;
+    $self = fn(array $ov = []) => 'sites.php?' . http_build_query(array_merge(['cmp' => $sa, 'b' => $sb], $ov));
+    ?>
+    <div class="wk-head">
+      <div>
+        <span class="wk-kicker">Confronto fra due versioni · <?= h(crawl_host((string)$B['url'])) ?></span>
+        <h2 class="wk-title"><?= h(ts_local($A['ts'])) ?> → <?= h(ts_local($B['ts'])) ?></h2>
+        <span class="hint">A = <a href="sites.php?site=<?= h(rawurlencode($sa)) ?>"><?= h($sa) ?></a> · B = <a href="sites.php?site=<?= h(rawurlencode($sb)) ?>"><?= h($sb) ?></a> ·
+          una pagina è «modificata» se ne cambia il testo, non il codice (date, token, versioni)</span>
+      </div>
+      <div class="wk-actions"><a class="wk-btn ghost" href="sites.php?site=<?= h(rawurlencode($sb)) ?>">Dettaglio di B</a></div>
+    </div>
+    <div class="st-facts">
+      <div class="st-fact"><span class="n"><?= count($add) ?></span><span class="k">pagine nuove</span></div>
+      <div class="st-fact"><span class="n"><?= count($rem) ?></span><span class="k">pagine sparite</span></div>
+      <div class="st-fact"><span class="n"><?= count($chg) ?></span><span class="k">pagine con il testo cambiato</span></div>
+      <div class="st-fact"><span class="n"><?= count($pb) - count($add) - count($chg) ?></span><span class="k">pagine identiche nel testo</span></div>
+    </div>
+    <?php
+    $u = (string)($_GET['url'] ?? '');
+    if ($u !== '' && isset($chg[$u])) {
+        $body = function (string $sh) use ($pdo, $u): string {
+            $q = $pdo->prepare('SELECT title, body FROM site_pages_fts WHERE short=? AND url=?');
+            $q->execute([$sh, $u]);
+            $r = $q->fetch() ?: ['title' => '', 'body' => ''];
+            $q->closeCursor();
+            return trim($r['title'] . "\n" . $r['body']);
+        };
+        $bl = fn(string $t) => array_map(fn($l) => ['t' => $l, 'kind' => 'p', 'sec' => ''], array_values(array_filter(array_map('trim', explode("\n", $t)), 'strlen')));
+        $BA = $bl($body($sa));
+        $BB = $bl($body($sb));
+        $res = wd_blocks($BA, $BB, ['ws' => true, 'gran' => 'word']);
+        echo '<h3 class="wd-h3">Testo della pagina</h3><p class="hint u">' . h($u) . ' · <a href="' . h((string)$link($sa, $pa[$u]['local'])) . '" target="_blank" rel="noopener">apri A</a> · <a href="'
+            . h((string)$link($sb, $pb[$u]['local'])) . '" target="_blank" rel="noopener">apri B</a> · +' . $res['stats']['add'] . ' / −' . $res['stats']['del'] . ' parole</p>';
+        echo wd_render_static($res, $BA, $BB, 2);
+    }
+    $list = function (string $title, array $rows, string $sh, bool $diff = false) use ($link, $self) {
+        if (!$rows) return;
+        echo '<h3 class="wd-h3">' . $title . ' (' . count($rows) . ')</h3><div class="tbl-scroll"><table class="ledger wk-tbl"><tbody>';
+        foreach (array_slice($rows, 0, 300, true) as $url => $r) {
+            $l = $link($sh, $r['local']);
+            echo '<tr><td>' . ($l ? '<a href="' . h($l) . '" target="_blank" rel="noopener">' . h($r['title'] ?: $url) . '</a>' : h($r['title'] ?: $url))
+                . '<br><span class="u">' . h($url) . '</span></td>'
+                . ($diff ? '<td class="nowrap"><a class="wk-b ok" href="' . h($self(['url' => $url])) . '">differenze</a></td>' : '') . '</tr>';
+        }
+        echo '</tbody></table></div>' . (count($rows) > 300 ? '<p class="hint">e altre ' . (count($rows) - 300) . '</p>' : '');
+    };
+    $list('Pagine con il testo cambiato', $chg, $sb, true);
+    $list('Pagine nuove', $add, $sb);
+    $list('Pagine sparite', $rem, $sa);
+    echo '</div>';
+    layout_foot();
+    exit;
+}
+
 /* ======================================================= dettaglio ====== */
 if (isset($_GET['site'])) {
     $short = (string)$_GET['site'];
@@ -241,19 +364,55 @@ if (isset($_GET['site'])) {
         <?php if ($snap['status'] === 'ready'): ?>
           <a class="wk-btn" href="<?= $base ?>/" target="_blank" rel="noopener">Scheda della prova</a>
           <a class="wk-btn ghost" href="<?= $base ?>/indice-sito.html" target="_blank" rel="noopener">Indice delle pagine</a>
-          <a class="wk-btn ghost" href="<?= $base ?>/warc/<?= h(rawurlencode($short)) ?>.warc.gz">WARC</a>
+          <a class="wk-btn ghost" href="replay.php?short=<?= h(rawurlencode($short)) ?>">Visore WARC</a>
         <?php endif; ?>
         <a class="wk-btn ghost" href="sites.php">Tutti i siti</a>
       </div>
     </div>
     <?php if (!empty($snap['status_msg'])): ?><p class="flash"><?= h((string)$snap['status_msg']) ?></p><?php endif; ?>
+    <?php
+    $ws = $pdo->prepare('SELECT * FROM site_watches WHERE url=?');
+    $ws->execute([$snap['url']]);
+    $watch = $ws->fetch();
+    $ws->closeCursor();
+    $vs = $pdo->prepare("SELECT short, ts, status, summary FROM snapshots WHERE kind='site' AND url=? ORDER BY ts DESC LIMIT 30");
+    $vs->execute([$snap['url']]);
+    $versions = $vs->fetchAll();
+    ?>
+    <form method="post" action="sites.php" class="wk-watch">
+      <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
+      <span class="wk-watch-t"><?= $watch ? ($watch['enabled'] ? '👁 Sorvegliato' : '⏸ Sorveglianza in pausa') : 'Sorveglianza' ?></span>
+      <label>riscarica ogni <input type="number" name="every_hours" min="1" max="720" value="<?= (int)($watch['every_hours'] ?? 24) ?>" class="wk-n"> ore</label>
+      <button type="submit" name="act" value="watch_save"><?= $watch ? 'Aggiorna' : 'Sorveglia' ?></button>
+      <?php if ($watch): ?>
+        <button type="submit" name="act" value="watch_toggle" class="ghost"><?= $watch['enabled'] ? 'Sospendi' : 'Riattiva' ?></button>
+        <button type="submit" name="act" value="watch_del" class="danger">Rimuovi</button>
+        <span class="hint">ultimo download <?= $watch['last_run'] ? h(ts_local($watch['last_run'])) : 'mai' ?> · stesse opzioni di questo download</span>
+      <?php else: ?>
+        <span class="hint">Riscarica il sito a intervalli con queste stesse opzioni e confronta ogni versione con la precedente:
+          pagine nuove, sparite e con il testo cambiato arrivano nel bot.</span>
+      <?php endif; ?>
+    </form>
+    <?php if (count($versions) > 1): ?>
+      <h3 class="wd-h3">Versioni di questo sito</h3>
+      <div class="tbl-scroll"><table class="ledger wk-tbl"><tbody>
+      <?php foreach ($versions as $i => $v): $m = json_decode((string)$v['summary'], true) ?: []; $older = $versions[$i + 1] ?? null; ?>
+        <tr>
+          <td class="nowrap"><a href="sites.php?site=<?= h(rawurlencode($v['short'])) ?>"><?= h(ts_local($v['ts'])) ?></a> <?= $v['short'] === $short ? '<span class="wk-b">questa</span>' : '' ?></td>
+          <td><?= status_stamp((string)$v['status']) ?></td>
+          <td class="hint"><?= $m ? '+' . (int)$m['pages_add'] . ' nuove · −' . (int)$m['pages_rem'] . ' sparite · ' . (int)$m['pages_chg'] . ' modificate' : '' ?></td>
+          <td class="nowrap"><?php if ($older && $v['status'] === 'ready' && $older['status'] === 'ready'): ?><a class="wk-b ok" href="sites.php?cmp=<?= h(rawurlencode($older['short'])) ?>&amp;b=<?= h(rawurlencode($v['short'])) ?>">confronta con la precedente</a><?php endif; ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody></table></div>
+    <?php endif; ?>
     <?php if (in_array($snap['status'], ['pending', 'running'], true)): $p = st_progress($short); ?>
       <div class="panel st-live" data-short="<?= h($short) ?>"><h2>Download in corso</h2>
         <p class="st-p"><?= $p ? st_progress_text($p) : 'in attesa di partire…' ?></p></div>
     <?php endif; ?>
     <p class="hint">Opzioni: ambito <?= h($o['scope']) ?> · profondità <?= $o['depth'] ?> · max <?= $o['pages'] ?> pagine, <?= $o['mb'] ?> MB, <?= $o['minutes'] ?> min ·
       tipi <?= h(implode(', ', array_map(fn($t) => $typeLabels[$t] ?? $t, $o['types']))) ?> · risorse esterne <?= $o['external'] === 'none' ? 'no' : 'sì' ?> ·
-      robots.txt <?= $o['robots'] ? 'rispettato' : 'ignorato' ?><?= $o['reject_re'] !== '' ? ' · esclusi: <code>' . h($o['reject_re']) . '</code>' : '' ?></p>
+      robots.txt <?= $o['robots'] ? 'rispettato' : 'ignorato' ?><?= $o['js'] ? ' · JavaScript eseguito' : '' ?><?= $o['reject_re'] !== '' ? ' · esclusi: <code>' . h($o['reject_re']) . '</code>' : '' ?></p>
     <?php if ($types): ?>
       <div class="st-facts">
         <?php foreach ($types as $t): ?>
@@ -320,7 +479,8 @@ if (isset($_GET['site'])) {
 }
 
 /* ======================================================= elenco ========= */
-$sites = $pdo->query("SELECT s.*, (SELECT count(*) FROM site_pages p WHERE p.short = s.short AND p.type='html' AND p.note IS NULL) np
+$sites = $pdo->query("SELECT s.*, (SELECT count(*) FROM site_pages p WHERE p.short = s.short AND p.type='html' AND p.note IS NULL) np,
+                             (SELECT enabled FROM site_watches w WHERE w.url = s.url) watched
                       FROM snapshots s WHERE s.kind='site' ORDER BY s.ts DESC LIMIT 100")->fetchAll();
 $ests = $pdo->query("SELECT * FROM site_estimates ORDER BY id DESC LIMIT 8")->fetchAll();
 $d = crawl_defaults();
@@ -373,6 +533,13 @@ $d = crawl_defaults();
           <label>Pausa fra le richieste (ms) <input type="number" name="delay" min="0" max="60000" value="<?= $d['delay'] ?>"></label>
           <label>Limite di banda (KB/s, 0 = nessuno) <input type="number" name="rate" min="0" max="100000" value="0"></label>
         </fieldset>
+        <fieldset><legend>JavaScript</legend>
+          <label class="chk"><input type="checkbox" name="js" value="1"> esegui il JavaScript delle pagine (siti costruiti dinamicamente)</label>
+          <label>Attesa per pagina (ms) <input type="number" name="js_wait" min="1000" max="20000" value="5000"></label>
+          <span class="hint">Ogni pagina viene aperta in Chromium, molto più lentamente. Ogni connessione del browser passa da un
+            proxy che applica gli stessi controlli: niente rete di casa, niente indirizzi locali. Nel WARC restano sia l'HTML
+            originale sia la pagina resa. La stima non esegue JavaScript.</span>
+        </fieldset>
       </div>
     </details>
     <div class="st-go">
@@ -410,7 +577,7 @@ $d = crawl_defaults();
     <?php foreach ($sites as $r): $sh = (string)$r['short']; $live = in_array($r['status'], ['pending', 'running'], true); ?>
       <tr>
         <td class="nowrap"><?= h(ts_local($r['ts'])) ?></td>
-        <td><a href="sites.php?site=<?= h(rawurlencode($sh)) ?>"><b><?= h(crawl_host((string)$r['url'])) ?></b></a><br><span class="u"><?= h((string)$r['url']) ?></span>
+        <td><a href="sites.php?site=<?= h(rawurlencode($sh)) ?>"><b><?= h(crawl_host((string)$r['url'])) ?></b></a><?= $r['watched'] !== null ? ' <span class="wk-b ' . ($r['watched'] ? 'ok' : '') . '">👁</span>' : '' ?><br><span class="u"><?= h((string)$r['url']) ?></span>
           <?php if (!empty($r['status_msg'])): ?><br><span class="wk-warn"><?= h((string)$r['status_msg']) ?></span><?php endif; ?></td>
         <td class="nowrap"><?= status_stamp((string)$r['status']) ?>
           <?php if ($live): $p = st_progress($sh); ?><br><span class="hint st-live" data-short="<?= h($sh) ?>"><span class="st-p"><?= $p ? st_progress_text($p) : 'in attesa…' ?></span></span><?php endif; ?></td>
@@ -442,6 +609,7 @@ $d = crawl_defaults();
     f.elements.include.value = o.include.join('\n'); f.elements.exclude.value = o.exclude.join('\n');
     f.elements.accept_re.value = o.accept_re; f.elements.reject_re.value = o.reject_re;
     f.elements.traps.checked = !!o.traps; f.elements.robots.checked = !!o.robots;
+    f.elements.js.checked = !!o.js; f.elements.js_wait.value = o.js_wait;
     f.querySelectorAll('input[name="types[]"]').forEach(function (x) { x.checked = o.types.indexOf(x.value) >= 0; });
   }
   f.querySelectorAll('input[name=preset]').forEach(function (r) {

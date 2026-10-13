@@ -32,6 +32,7 @@ function crawl_defaults(): array
         'depth' => 5, 'pages' => 300, 'mb' => 500, 'minutes' => 60,
         'types' => ['html', 'img', 'css', 'font', 'pdf'], 'external' => 'requisites',
         'traps' => true, 'robots' => true, 'delay' => 700, 'rate' => 0, 'drop' => CRAWL_DROP_PARAMS,
+        'js' => false, 'js_wait' => 5000,
     ];
 }
 
@@ -91,6 +92,8 @@ function crawl_options(array $in): array
         'robots'    => (bool)($in['robots'] ?? $d['robots']),
         'delay'     => $int('delay', 0, 60000),
         'rate'      => $int('rate', 0, 100000),
+        'js'        => (bool)($in['js'] ?? false),
+        'js_wait'   => $int('js_wait', 1000, 20000),
         'drop'      => array_slice(array_values(array_filter(array_map(fn($x) => strtolower(trim((string)$x)), $drop),
                                    fn($x) => $x !== '' && preg_match('/^[a-z0-9_.\[\]-]{1,40}$/', $x))), 0, 60),
     ];
@@ -988,6 +991,13 @@ final class CrawlWarc
         ], JSON_UNESCAPED_SLASHES) . "\n");
     }
 
+    /** la pagina resa da Chromium (modalità JavaScript), collegata alla risposta originale */
+    public function conversion(string $url, string $html): void
+    {
+        $this->write('conversion', $url, 'text/html; charset=utf-8', $html,
+            ['WARC-Refers-To-Target-URI' => $url, 'WARC-Payload-Digest' => 'sha1:' . crawl_b32(sha1($html, true))]);
+    }
+
     /** chiude il WARC e ordina l'indice per chiave, come richiede il formato CDXJ */
     public function close(string $cdxPath): void
     {
@@ -1018,4 +1028,115 @@ function site_enqueue(PDO $pdo, string $url, array $o, string $source = 'web', ?
     $pdo->commit();
     $started = with_queue_lock(fn() => spawn_worker_locked($short, $url), fn() => false);
     return [$short, $started];
+}
+
+/* ---- Riscrittura per il visore WARC ----------------------------------- */
+
+/** url() e @import di un CSS verso ciò che $resolve(assoluto) restituisce; il resto cade */
+function crawl_css_map(string $css, string $baseUrl, callable $resolve): string
+{
+    $fix = function (string $ref) use ($baseUrl, $resolve): ?string {
+        if (str_starts_with(strtolower(trim($ref)), 'data:')) return $ref;
+        $abs = crawl_norm($ref, $baseUrl);
+        return $abs !== null ? $resolve($abs) : null;
+    };
+    $css = preg_replace_callback('/@import\s+(?:url\(\s*)?([\'"]?)([^\'")\s;]+)\1\s*\)?([^;]*);/i', function ($m) use ($fix) {
+        $r = $fix($m[2]);
+        return $r === null ? '' : '@import url("' . $r . '")' . $m[3] . ';';
+    }, $css);
+    $css = preg_replace_callback('/url\(\s*([\'"]?)(.*?)\1\s*\)/is', function ($m) use ($fix) {
+        $r = $fix($m[2]);
+        return $r === null ? 'none' : 'url("' . str_replace('"', '%22', $r) . '")';
+    }, $css);
+    return str_ireplace(['expression(', '-moz-binding', 'behavior:'], ['x(', 'x', 'x:'], $css);
+}
+
+/**
+ * Pagina archiviata per il visore: risorse verso il WARC ($resolve), link
+ * verso le altre pagine del WARC ($page, aperte fuori dal riquadro), tutto il
+ * resto inerte; niente script. Gli stili inline restano: la CSP del visore li
+ * ammette (non possono caricare nulla da fuori).
+ */
+function crawl_replay_html(string $html, string $pageUrl, callable $resolve, callable $page, string $charset = ''): string
+{
+    $doc = crawl_doc($html, $charset);
+    $base = $pageUrl;
+    foreach (iterator_to_array($doc->querySelectorAll('base')) as $b) {
+        if ($b->hasAttribute('href')) $base = crawl_norm((string)$b->getAttribute('href'), $pageUrl) ?? $base;
+        $b->remove();
+    }
+    foreach (iterator_to_array($doc->querySelectorAll('script, object, embed, applet')) as $x) {
+        $x->remove();
+    }
+    foreach (iterator_to_array($doc->querySelectorAll('meta')) as $m) {
+        $he = strtolower((string)$m->getAttribute('http-equiv'));
+        if ($m->hasAttribute('charset') || in_array($he, ['content-type', 'refresh', 'content-security-policy'], true)) $m->remove();
+    }
+    $abs = fn(string $ref) => crawl_norm($ref, $base);
+    foreach (iterator_to_array($doc->querySelectorAll('a[href], area[href]')) as $a) {
+        $ref = (string)$a->getAttribute('href');
+        if (str_starts_with(trim($ref), '#')) continue;
+        $u = $abs($ref);
+        $to = $u !== null ? $page($u) : null;
+        if ($to !== null) {
+            $a->setAttribute('href', $to);
+            $a->setAttribute('target', '_top');
+        } else {
+            $a->removeAttribute('href');
+            if ($u !== null) $a->setAttribute('title', 'Non nel WARC: ' . $u);
+        }
+    }
+    $attrs = ['img' => ['src', 'srcset', 'data-src'], 'source' => ['src', 'srcset'], 'video' => ['src', 'poster'], 'audio' => ['src'],
+              'track' => ['src'], 'input' => ['src'], 'iframe' => ['src'], 'frame' => ['src'], 'link' => ['href']];
+    foreach ($attrs as $tag => $list) {
+        foreach (iterator_to_array($doc->querySelectorAll($tag)) as $e) {
+            if ($tag === 'link' && !preg_match('/\b(stylesheet|icon)\b/i', (string)$e->getAttribute('rel'))) {
+                $e->remove();
+                continue;
+            }
+            foreach ($list as $at) {
+                if (!$e->hasAttribute($at)) continue;
+                $v = (string)$e->getAttribute($at);
+                if (str_starts_with(strtolower(ltrim($v)), 'data:')) continue;
+                if (str_contains($at, 'srcset')) {
+                    $parts = [];
+                    foreach (preg_split('/,\s+(?=\S)/', trim($v)) as $p) {
+                        $bits = preg_split('/\s+/', trim($p), 2);
+                        $u = $abs($bits[0]);
+                        $r = $u !== null ? $resolve($u) : null;
+                        if ($r !== null) $parts[] = $r . (isset($bits[1]) ? ' ' . $bits[1] : '');
+                    }
+                    $parts ? $e->setAttribute($at, implode(', ', $parts)) : $e->removeAttribute($at);
+                } else {
+                    $u = $abs($v);
+                    $r = $u !== null ? $resolve($u) : null;
+                    if ($at === 'data-src' && $r !== null) { $e->setAttribute('src', $r); continue; }
+                    $r !== null ? $e->setAttribute($at, $r) : $e->removeAttribute($at);
+                }
+            }
+            $e->removeAttribute('integrity');
+            $e->removeAttribute('crossorigin');
+        }
+    }
+    foreach (iterator_to_array($doc->querySelectorAll('style')) as $s) {
+        $s->textContent = crawl_css_map((string)$s->textContent, $base, $resolve);
+    }
+    foreach (iterator_to_array($doc->querySelectorAll('*')) as $el) {
+        foreach (iterator_to_array($el->attributes) as $at) {
+            $n = strtolower($at->name);
+            if (str_starts_with($n, 'on') || $n === 'formaction' || $n === 'ping') $el->removeAttribute($at->name);
+        }
+        if ($el->hasAttribute('style')) {
+            $el->setAttribute('style', crawl_css_map((string)$el->getAttribute('style'), $base, $resolve));
+        }
+        if (strtolower($el->localName) === 'form') $el->removeAttribute('action');
+    }
+    $head = $doc->head;
+    if ($head) {
+        $meta = $doc->createElement('meta');
+        $meta->setAttribute('charset', 'utf-8');
+        $head->insertBefore($meta, $head->firstChild);
+    }
+    $doc->charset = 'UTF-8';
+    return $doc->saveHtml();
 }

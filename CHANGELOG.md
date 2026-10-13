@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-10-13 — Sorveglianza, versioni, visore WARC, JavaScript
+
+Quinta fase del piano.
+
+### Nuovo
+
+- `app/wiki-watch.php` — voci sorvegliate: acquisisce le revisioni nuove; il
+  riepilogo dei cambiamenti lo calcola `wiki-worker.php` con il motore del banco di
+  confronto e lo salva in `snapshots.summary`.
+- `app/site-watch.php` — siti sorvegliati: nuovo download con le stesse opzioni come
+  versione della stessa catena; `crawl-worker.php` lo confronta con il precedente
+  sull'impronta del testo (`site_pages.text_hash`). Confronto fra versioni in
+  `sites.php?cmp=A&b=B`, con le differenze del testo di ogni pagina.
+- `app/replay.php` — visore WARC con riquadro isolato e firme HMAC con scadenza per
+  le risorse.
+- `app/egress-proxy.py` — proxy filtrante (asyncio, solo libreria standard) per la
+  modalità JavaScript del crawler. Il modulo `ipaddress` di Python considera
+  «globali» multicast e NAT64: le esclusioni sono esplicite, le stesse del PHP.
+- Bot: avvisi con il riepilogo dei cambiamenti di voci e siti sorvegliati.
+- Schema: `snapshots.summary`, `site_pages.text_hash`, `wiki_jobs.meta`,
+  `wiki_watches`, `site_watches`. La conf Apache nega anche i file `.py`.
+
+### Trovato in collaudo, prima del rilascio
+
+- Il profilo temporaneo di Chromium veniva rimosso dopo il sigillo, quindi sarebbe
+  finito nel manifesto e nello ZIP della prova: ora si rimuove prima, ed è comunque
+  escluso dal manifesto.
+
 ## 2026-10-09 — Siti interi
 
 ### Nuovo

@@ -47,7 +47,7 @@ function e2(?string $s): string
  * Il giro di raccolta, comune a stima e cattura.
  * @param ?string $root  cartella della prova (null in stima: non si salva nulla)
  */
-function crawl_run(string $start, array $o, ?string $root, ?CrawlWarc $warc, callable $tick, callable $cancelled, bool $estimate): array
+function crawl_run(string $start, array $o, ?string $root, ?CrawlWarc $warc, callable $tick, callable $cancelled, bool $estimate, ?callable $render = null): array
 {
     $self = crawl_self_ips();
     $t0 = time();
@@ -201,6 +201,18 @@ function crawl_run(string $start, array $o, ?string $root, ?CrawlWarc $warc, cal
         }
         $body = crawl_decode_body($r['body'], $r['raw_headers']);
         $charset = crawl_charset($ctype);
+        if ($type === 'html' && $render !== null) {
+            // modalità JavaScript: la pagina come la vede un browser (via proxy filtrante)
+            $dom = $render($final);
+            if ($dom !== null) {
+                $body = $dom;
+                $charset = 'UTF-8';
+                $rec['rendered'] = true;
+                if ($warc) $warc->conversion($final, $dom);
+            } else {
+                $note('JavaScript non eseguito (resa fallita): salvato l\'HTML originale', $final);
+            }
+        }
         if ($type === 'html') {
             $st['pages']++;
             $st['html_bytes'] += strlen($r['body']);
@@ -382,12 +394,60 @@ $writeProg = function (array $p, string $phase = 'raccolta') use ($prog) {
     @rename("$prog.tmp", $prog);
 };
 
+/* modalità JavaScript: Chromium esegue le pagine, ogni sua connessione passa dal proxy filtrante */
+$render = null;
+$proxy = null;
+$proxyPipes = [];
+$chrome = trim((string)shell_exec('command -v chromium || command -v chromium-browser'));
+if ($o['js'] && $chrome !== '') {
+    @mkdir("$root/.home/chromium", 0700, true);
+    $args = ['python3', __DIR__ . '/egress-proxy.py', json_encode(crawl_self_ips())];
+    if (defined('CRAWL_TEST_ALLOW')) $args[] = json_encode(array_values((array)constant('CRAWL_TEST_ALLOW')));
+    $proxy = proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', "$root/.home/proxy.log", 'a']], $proxyPipes);
+    $port = is_resource($proxy) ? (int)trim((string)fgets($proxyPipes[1])) : 0;
+    if ($port > 0) {
+        clog("modalità JavaScript: proxy filtrante sulla porta $port");
+        $render = function (string $url) use ($chrome, $port, $root, $o): ?string {
+            $cmd = ['timeout', '90', $chrome, '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
+                '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+                '--disable-default-apps', '--metrics-recording-only', '--virtual-time-budget=' . $o['js_wait'],
+                '--user-agent=' . CRAWL_UA, "--user-data-dir=$root/.home/chromium",
+                "--proxy-server=http://127.0.0.1:$port", '--proxy-bypass-list=<-loopback>',
+                '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-quic', '--dns-prefetch-disable',
+                '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+                '--disable-features=DnsOverHttps,Translate,OptimizationHints,MediaRouter', '--dump-dom', $url];
+            $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pp);
+            if (!is_resource($p)) return null;
+            $out = stream_get_contents($pp[1]);
+            fclose($pp[1]);
+            proc_close($p);
+            return (is_string($out) && stripos($out, '<html') !== false) ? $out : null;
+        };
+    } else {
+        clog('modalità JavaScript non disponibile: proxy non avviato');
+    }
+}
+
 try {
     $warc = new CrawlWarc("$root/warc/$short.warc.gz", "$root/warc/$short.cdxj",
         "software: Snapper (crawler di siti)\r\nformat: WARC File Format 1.1\r\nconformsTo: https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/\r\n"
         . "isPartOf: $short\r\ndescription: " . str_replace(["\r", "\n"], ' ', $start) . "\r\nrobots: " . ($o['robots'] ? 'obey' : 'ignore') . "\r\n");
-    $out = crawl_run($start, $o, $root, $warc, fn(array $p) => $writeProg($p), fn() => is_file($cancelFile), false);
+    $out = crawl_run($start, $o, $root, $warc, fn(array $p) => $writeProg($p), fn() => is_file($cancelFile), false, $render);
     $warc->close("$root/warc/$short.cdxj");
+    if ($proxy) {
+        // chiudere stdin fa terminare il proxy; i suoi blocchi entrano nel resoconto
+        fclose($proxyPipes[0]);
+        fclose($proxyPipes[1]);
+        proc_close($proxy);
+        $proxy = null;
+        foreach (@file("$root/.home/proxy.log", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $l) {
+            if (preg_match('/^BLOCCATA (\S+) (.+)$/', $l, $m) && count($out['blocked']) < 300) {
+                $out['blocked'][] = [$m[1], 'JavaScript della pagina: ' . $m[2], $m[1]];
+            }
+        }
+    }
+    // profilo di Chromium e registro del proxy: prima del sigillo, non devono finire nel manifesto
+    if (is_dir("$root/.home")) exec('rm -rf ' . escapeshellarg("$root/.home"));
     $res = $out['res'];
     $map = $out['map'];
     $st = $out['st'];
@@ -487,16 +547,59 @@ try {
     $pdo->beginTransaction();
     $pdo->prepare('DELETE FROM site_pages WHERE short=?')->execute([$short]);
     $pdo->prepare('DELETE FROM site_pages_fts WHERE short=?')->execute([$short]);
-    $ins = $pdo->prepare('INSERT INTO site_pages(short, url, local, type, status, ctype, size, sha256, depth, title, note) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+    $ins = $pdo->prepare('INSERT INTO site_pages(short, url, local, type, status, ctype, size, sha256, depth, title, note, text_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
     $fts = $pdo->prepare('INSERT INTO site_pages_fts(short, url, title, body) VALUES(?,?,?,?)');
     foreach ($res as $u => $r) {
+        // impronta del testo: date, token e numeri di versione nel codice non contano come modifiche
+        $th = ($r['type'] === 'html' && empty($r['error'])) ? sha1(trim(preg_replace('/\s+/u', ' ', ($r['title'] ?? '') . ' ' . ($r['text'] ?? '')))) : null;
         $ins->execute([$short, $u, $r['local'] ?? null, $r['type'], (int)$r['status'], $r['ctype'] ?? null, (int)($r['size'] ?? 0),
-                       $r['sha256'] ?? null, (int)$r['depth'], $r['title'] ?? null, $r['error'] ?? null]);
+                       $r['sha256'] ?? null, (int)$r['depth'], $r['title'] ?? null, $r['error'] ?? null, $th]);
         if ($r['type'] === 'html' && empty($r['error'])) {
             $fts->execute([$short, $u, $r['title'] ?? '', $r['text'] ?? '']);
         }
     }
     $pdo->commit();
+
+    /* confronto con la versione precedente dello stesso sito (ricattura o sorveglianza) */
+    $summary = null;
+    if (!empty($job['parent_short'])) {
+        $ps = $pdo->prepare("SELECT short FROM snapshots WHERE kind='site' AND status='ready' AND short <> ?
+                             AND (short = ? OR parent_short = ?) AND ts < (SELECT ts FROM snapshots WHERE short=?)
+                             ORDER BY ts DESC LIMIT 1");
+        $ps->execute([$short, $job['parent_short'], $job['parent_short'], $short]);
+        $prev = $ps->fetch()['short'] ?? null;
+        $ps->closeCursor();
+        if ($prev) {
+            $load = function (string $sh) use ($pdo): array {
+                $q = $pdo->prepare("SELECT url, type, sha256, text_hash FROM site_pages WHERE short=? AND note IS NULL");
+                $q->execute([$sh]);
+                $out = [];
+                foreach ($q as $r) $out[$r['url']] = $r;
+                return $out;
+            };
+            $A = $load($prev);
+            $B = $load($short);
+            $pa = array_filter($A, fn($r) => $r['type'] === 'html');
+            $pb = array_filter($B, fn($r) => $r['type'] === 'html');
+            $add = array_keys(array_diff_key($pb, $pa));
+            $rem = array_keys(array_diff_key($pa, $pb));
+            $chg = [];
+            foreach (array_intersect_key($pb, $pa) as $u => $r) {
+                $ka = $pa[$u]['text_hash'] ?? $pa[$u]['sha256'];
+                $kb = $r['text_hash'] ?? $r['sha256'];
+                if ($ka !== $kb) $chg[] = $u;
+            }
+            $resChg = 0;
+            foreach (array_intersect_key($B, $A) as $u => $r) {
+                if ($r['type'] !== 'html' && $r['sha256'] !== $A[$u]['sha256']) $resChg++;
+            }
+            $summary = ['kind' => 'site', 'host' => crawl_host($start), 'prev' => $prev, 'cur' => $short,
+                'pages_add' => count($add), 'pages_rem' => count($rem), 'pages_chg' => count($chg), 'res_chg' => $resChg,
+                'examples' => array_slice(array_merge($chg, $add, $rem), 0, 6),
+                'cmp' => '/snapper/sites.php?cmp=' . rawurlencode($prev) . '&b=' . rawurlencode($short)];
+            clog("rispetto a $prev: +" . count($add) . ' −' . count($rem) . ' ~' . count($chg) . " pagine, $resChg risorse cambiate");
+        }
+    }
 
     /* manifesto, marca, scheda, ZIP, permalink */
     $writeProg($st + ['queue' => 0, 'current' => null], 'sigillo');
@@ -504,7 +607,8 @@ try {
     $total = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $f) {
         $rel = substr($f->getPathname(), strlen($root) + 1);
-        if ($f->isFile() && !in_array($rel, ['index.html', 'SHA256SUMS', 'SHA256SUMS.ots', 'bundle.zip', '.progress.json', '.cancel'], true)) {
+        if ($f->isFile() && !in_array($rel, ['index.html', 'SHA256SUMS', 'SHA256SUMS.ots', 'bundle.zip', '.progress.json', '.cancel'], true)
+            && !str_starts_with($rel, '.home/')) {
             $files[] = $rel;
             $total += $f->getSize();
         }
@@ -528,7 +632,8 @@ try {
     $typeRows = '';
     foreach ($byType as $t => [$n, $b]) $typeRows .= '<tr><td>' . e2($t) . '</td><td class="n">' . $n . '</td><td class="n">' . number_format($b, 0, ',', '.') . '</td></tr>';
     $optLine = 'ambito ' . $o['scope'] . ' · profondità ' . $o['depth'] . ' · max ' . $o['pages'] . ' pagine, ' . $o['mb'] . ' MB, ' . $o['minutes'] . ' min · tipi ' . implode(', ', $o['types'])
-        . ' · risorse esterne: ' . ($o['external'] === 'none' ? 'no' : 'sì') . ' · robots.txt ' . ($o['robots'] ? 'rispettato' : 'ignorato') . ' · pausa ' . $o['delay'] . ' ms';
+        . ' · risorse esterne: ' . ($o['external'] === 'none' ? 'no' : 'sì') . ' · robots.txt ' . ($o['robots'] ? 'rispettato' : 'ignorato') . ' · pausa ' . $o['delay'] . ' ms'
+        . ($o['js'] ? ' · JavaScript eseguito (Chromium attraverso il proxy filtrante; nel WARC sia l\'HTML originale sia la pagina resa)' : '');
     $verify = "sha256sum -c SHA256SUMS\n" . ($ots === 'stamped' ? "ots verify SHA256SUMS.ots\n" : '')
         . "# Il WARC contiene ogni risposta così com'è arrivata; si riapre con strumenti indipendenti\n# (es. ReplayWeb.page, pywb). L'albero in site/ è la copia navigabile, con i collegamenti riscritti.\n";
     file_put_contents("$root/index.html", $head("Prova $short — $host (sito)")
@@ -570,7 +675,7 @@ try {
     $proc = proc_open([PHP_BINARY, __DIR__ . '/worker-db.php', 'ready', $short], [0 => ['pipe', 'r']], $pipes);
     fwrite($pipes[0], json_encode(['title' => "Sito · $host · " . count($pages) . ' pagine', 'size_bytes' => $size, 'sha256' => $manifest,
         'capture_ms' => (int)(microtime(true) * 1000) - $t0ms, 'ots_status' => $ots, 'body_file' => "$root/text.txt",
-        'diff_pct' => '', 'warn' => implode('; ', $warn)]));
+        'diff_pct' => '', 'warn' => implode('; ', $warn), 'summary' => $summary]));
     fclose($pipes[0]);
     if (proc_close($proc) !== 0) throw new RuntimeException('registrazione dell\'esito fallita');
     $pdo->prepare("UPDATE snapshots SET final_url=?, http_status=?, content_type='text/html (sito)' WHERE short=?")
