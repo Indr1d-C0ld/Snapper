@@ -318,6 +318,23 @@ all'indirizzo verificato, porte web). Chromium non può né aggirare il proxy (a
 loopback passa da lì) né risolvere nomi da solo. Nel WARC restano la risposta
 originale e la pagina resa (record `conversion`).
 
+## Proxy filtrante per tutte le catture
+
+Anche la cattura di una singola pagina passa da `egress-proxy.py`. Il controllo
+dell'indirizzo di partenza non basta: dopo, redirect, risorse della pagina e
+JavaScript possono portare il browser e gli altri strumenti verso la rete locale. A
+ogni cattura `worker.sh` avvia il proxy e ci fa passare tutto: Chromium con parametri
+espliciti (anche il loopback passa dal proxy, niente risoluzione dei nomi in
+proprio), curl, wget, w3m e ots attraverso le variabili di proxy standard. Se il
+proxy non parte, la cattura si ferma.
+
+Le connessioni non avvenute finiscono in `richieste-bloccate.txt`, incluso nel
+manifesto, in tre gruppi: richieste della pagina bloccate per sicurezza (solo queste
+producono un avviso nella scheda della prova), connessioni del browser stesso (per
+esempio il canale push di Google, porta 5228) e nomi che il DNS della rete non
+risolve (tipicamente filtri pubblicitari). Si disattiva con `WORKER_PROXY = false`
+in `config.php`.
+
 ## API e bot Telegram (opzionale)
 
 Per archiviare senza aprire l'interfaccia web: inoltri un link al bot, il

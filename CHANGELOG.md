@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-13 — Proxy filtrante anche per le catture di pagina
+
+### Sicurezza
+
+- `app/worker.sh` avvia `egress-proxy.py` a ogni cattura: Chromium, curl, wget, w3m
+  e ots passano tutti da lì, con le stesse regole del crawler dei siti. Chiude il
+  varco rimasto: risorse, redirect e JavaScript di una pagina non possono più far
+  raggiungere al processo di cattura la rete di casa, il loopback o l'IP del server.
+  Collaudato anche con una pagina che si comporta bene al primo controllo e poi
+  rimanda verso il router.
+- Se il proxy dovrebbe essere attivo e non parte, la cattura si ferma.
+- Interruttore `WORKER_PROXY` in `config.php`.
+
+### Nuovo
+
+- `richieste-bloccate.txt` in ogni prova che ne ha: blocchi di sicurezza,
+  connessioni del browser stesso, nomi non risolti dal DNS, tenuti distinti.
+
+### Osservato in collaudo
+
+- Chromium apriva a ogni cattura una connessione verso `mtalk.google.com:5228`
+  (notifiche push), nonostante `--disable-background-networking`: ora è bloccata.
+- Su quattro siti reali i file prodotti sono identici con e senza proxy.
+
 ## 2026-10-13 — Sorveglianza, versioni, visore WARC, JavaScript
 
 Quinta fase del piano.

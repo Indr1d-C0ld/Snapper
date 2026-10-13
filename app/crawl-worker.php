@@ -441,7 +441,10 @@ try {
         proc_close($proxy);
         $proxy = null;
         foreach (@file("$root/.home/proxy.log", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $l) {
-            if (preg_match('/^BLOCCATA (\S+) (.+)$/', $l, $m) && count($out['blocked']) < 300) {
+            // solo i blocchi di sicurezza: non il canale push di Chromium (porta 5228)
+            // né i nomi che il DNS di casa non risolve (filtri pubblicitari)
+            if (preg_match('/^BLOCCATA (\S+) (.+)$/', $l, $m) && count($out['blocked']) < 300
+                && !str_ends_with($m[1], ':5228') && !str_contains($m[2], 'nome non risolvibile')) {
                 $out['blocked'][] = [$m[1], 'JavaScript della pagina: ' . $m[2], $m[1]];
             }
         }

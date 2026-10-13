@@ -58,7 +58,10 @@ trap 'fail "errore imprevisto alla riga $LINENO"' ERR
 # prodotti gli artefatti. Senza questa pulizia resterebbe su disco per sempre,
 # ed essendo escluso da size_bytes, dallo ZIP e dai backup la crescita sarebbe
 # pure invisibile. Su EXIT, quindi vale anche per i fallimenti.
-cleanup_home(){ [ -n "${ROOT:-}" ] && rm -rf "$ROOT/.home" 2>/dev/null || true; }
+cleanup_home(){
+  [ -n "${PROXY_PID:-}" ] && kill "$PROXY_PID" 2>/dev/null || true
+  [ -n "${ROOT:-}" ] && rm -rf "$ROOT/.home" 2>/dev/null || true
+}
 trap cleanup_home EXIT
 
 # ---- guardia anti-SSRF lato shell -----------------------------------------
@@ -102,6 +105,31 @@ umask 022
 mkdir -p "$ROOT/site" "$ROOT/.home/.cache" "$ROOT/.home/.config" "$ARCH" \
   || fail "impossibile creare $ROOT o $ARCH"
 log "START $SHORT :: $URL"
+
+# ---- proxy filtrante: tutto il traffico della cattura passa da qui ---------
+# Il controllo qui sopra guarda solo l'indirizzo di partenza; redirect, risorse
+# della pagina e JavaScript li controlla egress-proxy.py, connessione per
+# connessione (stesse regole del crawler dei siti). Se dev'essere attivo e non
+# parte, la cattura si ferma: meglio nessuna prova che una prova senza barriera.
+PROXY_PID=""; CHR_PROXY=()
+USE_PROXY="$("$PHP" -r 'require $argv[1]; echo (defined("WORKER_PROXY") && !WORKER_PROXY) ? 0 : 1;' "$APPDIR/config.php" 2>/dev/null || echo 1)"
+if [ "$USE_PROXY" = "1" ]; then
+  SELF_IPS="$("$PHP" -r 'require $argv[1]."/config.php"; require $argv[1]."/lib.php"; require $argv[1]."/crawllib.php"; echo json_encode(crawl_self_ips());' "$APPDIR" 2>/dev/null || echo '[]')"
+  coproc PXY { exec python3 "$APPDIR/egress-proxy.py" "$SELF_IPS" 2>>"$ROOT/.home/proxy.log"; }
+  PROXY_PID="$PXY_PID"
+  PROXY_PORT=""
+  read -r -t 10 -u "${PXY[0]}" PROXY_PORT || true
+  [[ "$PROXY_PORT" =~ ^[0-9]+$ ]] || fail "proxy di sicurezza non avviato: cattura annullata (WORKER_PROXY in config.php)"
+  PX="http://127.0.0.1:$PROXY_PORT"
+  export http_proxy="$PX" https_proxy="$PX" HTTP_PROXY="$PX" HTTPS_PROXY="$PX" all_proxy="$PX" ALL_PROXY="$PX"
+  unset no_proxy NO_PROXY
+  # Chromium: proxy esplicito, anche per il loopback, e nessuna risoluzione dei nomi in proprio
+  CHR_PROXY=(--proxy-server="$PX" "--proxy-bypass-list=<-loopback>"
+             "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1" --disable-quic --dns-prefetch-disable
+             --force-webrtc-ip-handling-policy=disable_non_proxied_udp --webrtc-ip-handling-policy=disable_non_proxied_udp
+             --disable-features=DnsOverHttps)
+  log "proxy filtrante sulla porta $PROXY_PORT"
+fi
 
 # ---- 0) preflight HTTP: stato, url finale, content-type ------------------
 HTTP_CODE=""; FINAL_URL=""; CTYPE=""; CAP_WARN=""
@@ -185,7 +213,7 @@ if [ ! -s "$SF" ] && [ -n "$CHROME" ]; then
            --no-first-run --no-default-browser-check --disable-background-networking
            --disable-component-update --disable-sync --disable-default-apps
            --metrics-recording-only
-           --virtual-time-budget=8000 --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium")
+           --virtual-time-budget=8000 --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium" "${CHR_PROXY[@]}")
   if [ -n "$TIMEOUT" ]; then
     "$TIMEOUT" 90 "$CHROME" "${DD_OPTS[@]}" --dump-dom "$RENDER_URL" > "$SF" 2>/dev/null || log "dump-dom fallito"
   else
@@ -210,7 +238,7 @@ if [ -n "$CHROME" ]; then
             --metrics-recording-only
             --hide-scrollbars --force-color-profile=srgb --window-size=1366,900
             --virtual-time-budget=8000 --run-all-compositor-stages-before-draw
-            --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium")
+            --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium" "${CHR_PROXY[@]}")
   if [ -n "$TIMEOUT" ]; then
     "$TIMEOUT" 150 "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
     "$TIMEOUT" 210 "$CHROME" "${CHR_OPTS[@]}" --no-pdf-header-footer --print-to-pdf="$ROOT/page.pdf" "$RENDER_URL" || log "pdf fallito"
@@ -293,11 +321,47 @@ HTML
 fi
 LINK="site/"; [ -n "$REL" ] && LINK="site/$REL"
 
+# ---- 9b) richieste bloccate dal proxy: fanno parte della prova ----------
+# Tre casi diversi, da non confondere nella prova:
+#  - richieste della pagina verso indirizzi non ammessi: blocchi di sicurezza;
+#  - connessioni che Chromium apre da sé (canale push di Google, porta 5228);
+#  - nomi che il DNS di casa non risolve (tipicamente filtri pubblicitari):
+#    mancherebbero anche senza proxy.
+if [ -s "$ROOT/.home/proxy.log" ] && grep -q '^BLOCCATA ' "$ROOT/.home/proxy.log"; then
+  PL="$ROOT/.home/proxy.log"
+  SEC="$(grep '^BLOCCATA ' "$PL" | grep -v ':5228 ' | grep -v 'nome non risolvibile' || true)"
+  BRW="$(grep '^BLOCCATA ' "$PL" | grep ':5228 ' || true)"
+  DNS="$(grep '^BLOCCATA ' "$PL" | grep -v ':5228 ' | grep 'nome non risolvibile' || true)"
+  {
+    echo "# Snapper · prova $SHORT · connessioni non avvenute durante la cattura"
+    echo
+    echo "## Richieste della pagina bloccate per sicurezza"
+    echo "## (indirizzi non pubblici, di questo server, o porte non web): il loro contenuto non è nella cattura"
+    [ -n "$SEC" ] && printf '%s
+' "$SEC" | sort | uniq -c | sort -rn || echo "   nessuna"
+    echo
+    echo "## Connessioni del browser stesso, non della pagina (bloccate)"
+    [ -n "$BRW" ] && printf '%s
+' "$BRW" | sort | uniq -c | sort -rn || echo "   nessuna"
+    echo
+    echo "## Nomi non risolti dal DNS della rete (es. filtri pubblicitari): mancherebbero comunque"
+    [ -n "$DNS" ] && printf '%s
+' "$DNS" | sort | uniq -c | sort -rn || echo "   nessuno"
+  } > "$ROOT/richieste-bloccate.txt"
+  NBLK="$( [ -n "$SEC" ] && printf '%s
+' "$SEC" | wc -l || echo 0)"
+  if [ "$NBLK" -gt 0 ]; then
+    BW="$NBLK richieste della pagina bloccate per sicurezza (vedi richieste-bloccate.txt)"
+    CAP_WARN="${CAP_WARN:+$CAP_WARN; }$BW"
+    log "WARN $SHORT :: $BW"
+  fi
+fi
+
 # ---- 10) SHA256SUMS + OpenTimestamps ------------------------
 OTS_STATUS="none"
 if [ -n "$SHA" ]; then
   FILES=()
-  for f in shot.png page.pdf page.singlefile.html text.txt diff.png; do
+  for f in shot.png page.pdf page.singlefile.html text.txt diff.png richieste-bloccate.txt; do
     [ -s "$ROOT/$f" ] && FILES+=("$f")
   done
   if [ "${#FILES[@]}" -gt 0 ]; then
@@ -320,6 +384,8 @@ REL_H="$(esc "$LINK")"
 DIFF_CHIP=""
 [ -s "$ROOT/diff.png" ] && DIFF_CHIP='<a href="diff.png">Diff visivo'"${DIFF_PCT:+ (${DIFF_PCT}%)}"'</a>'
 SF_CHIP=""
+BLK_CHIP=""
+[ -s "$ROOT/richieste-bloccate.txt" ] && BLK_CHIP='<a href="richieste-bloccate.txt">Richieste bloccate</a>'
 [ -s "$ROOT/page.singlefile.html" ] && SF_CHIP='<a href="page.singlefile.html">Pagina (1 file)</a>'
 # La CSP degli archivi (default-src 'self') non ammette stili inline: lo
 # stile della scheda sta in un file accanto, altrimenti la pagina resta nuda.
@@ -370,6 +436,7 @@ cat > "$ROOT/index.html" <<HTML
   <a href="bundle.zip">Bundle ZIP</a>
   <a href="SHA256SUMS">SHA256SUMS</a>
   ${DIFF_CHIP}
+  ${BLK_CHIP}
  </div>
  <p class="back"><a href="../">&larr; Indice archivio</a></p>
 </div></body></html>

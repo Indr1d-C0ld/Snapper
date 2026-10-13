@@ -20,6 +20,10 @@ const QUEUE_LOCK     = '/srv/snapshots/.queue.lock';
 const MAX_CONCURRENCY = 2;          // worker simultanei
 const SESSION_IDLE    = 3600;       // 1 h di inattività
 const SESSION_ABS     = 43200;      // 12 h di durata massima
+// Catture di pagina: ogni connessione (curl, wget, Chromium, w3m, ots) passa dal
+// proxy filtrante egress-proxy.py: niente rete di casa, loopback o IP del server,
+// nemmeno via redirect o JavaScript. false = comportamento precedente.
+const WORKER_PROXY    = true;
 
 /* ---- Segreti: preferisci un file FUORI dal document root -----------------
  * Crea /etc/snapper/auth.php con:
