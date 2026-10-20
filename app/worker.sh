@@ -190,6 +190,13 @@ if [ -n "$ENTRY" ] && [ -s "$ENTRY" ]; then
 fi
 CURTITLE="$(printf '{}' | "$PHP" "$DBHELP" get "$SHORT" | "$PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo $j["title"]??"";' || true)"
 [ -n "$CURTITLE" ] && TITLE="$CURTITLE"
+# Il <title> estratto è HTML grezzo: le entità (&#8211;, &amp;, …) vanno
+# decodificate qui, perché esc() più sotto le codifica di nuovo e la scheda
+# mostrerebbe "&#8211;" alla lettera. Vale anche per un titolo già nel DB
+# (resnap di catture vecchie, salvate prima di questa correzione).
+if [ -n "$TITLE" ]; then
+  TITLE="$("$PHP" -r 'echo html_entity_decode($argv[1], ENT_QUOTES | ENT_HTML5, "UTF-8");' "$TITLE" || printf '%s' "$TITLE")"
+fi
 
 # ---- 4) sorgente di rendering -------------------------------------
 RENDER_URL=""
