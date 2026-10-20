@@ -26,12 +26,20 @@
 
     # 2) Sandbox del browser: nessuno script, nessun accesso a cookie/storage
     <IfModule mod_headers.c>
-        Header always set Content-Security-Policy "sandbox allow-forms allow-popups allow-top-navigation allow-modals; default-src 'self' data: blob:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        # Stili interni alla pagina ammessi (style-src 'unsafe-inline'); gli script
+        # restano vietati e nessuna richiesta esce dall'archivio (default-src 'self').
+        Header always set Content-Security-Policy "sandbox allow-forms allow-popups allow-top-navigation allow-modals; default-src 'self' data: blob:; style-src 'self' data: blob: 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
         Header always set X-Content-Type-Options "nosniff"
         Header always set Referrer-Policy "no-referrer"
         Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
-        Header always set Cross-Origin-Resource-Policy "same-site"
+        # Sotto "sandbox" (senza allow-same-origin) la pagina ha origine anonima:
+        # con "same-site" il browser rifiuterebbe i CSS e le immagini dell'archivio stesso.
+        Header always set Cross-Origin-Resource-Policy "cross-origin"
         Header always unset X-Powered-By
+        # Il PDF prodotto da Chromium: il visore PDF del browser non funziona dentro la sandbox.
+        <FilesMatch "^page\.pdf$">
+            Header always unset Content-Security-Policy
+        </FilesMatch>
     </IfModule>
 </Directory>
 
