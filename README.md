@@ -78,6 +78,7 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `app/lib.php` | anti-SSRF, TOTP, throttling, coda, helper di presentazione, layout/tema |
 | `app/config.sample.php` | modello di configurazione (copia in `config.php`) |
 | `app/worker.sh` | worker di cattura (mirror, screenshot, PDF, testo, diff, hash, ZIP) |
+| `app/fullshot.py` | screenshot a pagina intera: pilota Chromium sul protocollo DevTools via pipe (solo CLI, chiamato da `worker.sh`) |
 | `app/worker-db.php` | scritture DB del worker via prepared statement |
 | `app/drain.php` | avvio dei lavori in coda entro `MAX_CONCURRENCY` (`flock`) |
 | `app/migrate.php` | migrazione idempotente dello schema |
@@ -212,7 +213,9 @@ coincidere con lo sha1 che le API di Wikipedia restituiscono per quella revision
 **Isolamento.** Le copie non contattano nulla all'esterno: immagini e stili sono
 locali, i link verso voci già archiviate puntano alla copia locale, tutti gli altri
 sono resi inerti (l'indirizzo resta leggibile passandoci sopra). Gli stili inline
-diventano classi perché la CSP degli archivi non ammette `unsafe-inline`.
+diventano classi: la CSP degli archivi in origine non ammetteva `unsafe-inline`
+(dal 2026-10-20 sì, solo per gli stili), e la conversione resta perché funziona
+con qualunque CSP.
 
 **Limite dichiarato.** Wikipedia ricostruisce le revisioni vecchie con i template e
 le immagini attuali: il wikitesto è esatto, la resa grafica di una revisione vecchia
@@ -384,10 +387,20 @@ sudo -u www-data php /var/www/html/snapper/api-token.php revoke telegram-bot
 
 | Strumento | A cosa serve | Se manca |
 |---|---|---|
-| `monolith` | HTML self-contained fedele | ripiego su `chromium --dump-dom` |
+| `monolith` | HTML self-contained fedele (vedi sotto) | ripiego su `chromium --dump-dom` |
 | `tesseract` | OCR di fallback per pagine senza testo | nessun testo per quelle pagine |
 | ImageMagick (`compare`,`convert`,`identify`) | diff visivo tra versioni | nessun `diff.png` / `diff_pct` |
 | `ots` (opentimestamps-client) | marca temporale sui `SHA256SUMS` | solo hash, niente timestamp |
+
+`monolith` non è su apt in Debian: il binario ufficiale è su
+`github.com/Y2Z/monolith/releases`. Il worker lo cerca nel `PATH`
+(`/usr/local/bin` compreso). Collaudato con la v2.10.1:
+
+```bash
+curl -fLo /tmp/monolith https://github.com/Y2Z/monolith/releases/download/v2.10.1/monolith-gnu-linux-x86_64
+echo '663ca914b078e91d5a854b4a07e913c613bbbcfe8fb11a24da1a6ab23c9205df  /tmp/monolith' | sha256sum -c
+sudo install -o root -g root -m 755 /tmp/monolith /usr/local/bin/monolith && rm /tmp/monolith
+```
 
 `ots` **non è su apt** (`python3-opentimestamps` è solo la libreria, non fornisce
 il comando) e **non va installato con `pip`/`pipx --user` da root**: finirebbe in

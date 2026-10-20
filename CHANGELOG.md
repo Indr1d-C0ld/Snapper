@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-10-20 — Correzioni emerse da un ripristino completo
+
+Un ripristino da zero su un server nuovo (Debian 13, Apache 2.4, PHP 8.4,
+Chromium 155) ha fatto emergere difetti presenti anche prima.
+
+### Correzioni
+
+- **`app/snapper-perms.sh` si fermava alla prima voce già a posto.** Con
+  `set -Eeuo pipefail` le funzioni che terminano con `[ … ] && { … }`
+  restituivano 1 quando non c'era nulla da correggere: con `--fix` lo script
+  sistemava solo le prime cartelle e usciva senza messaggi. `return 0` in fondo
+  a `ensure_dir`, `ensure_file`, `recur_secret` e `main`.
+- **Archivi illeggibili nel browser.** Sotto `Content-Security-Policy: sandbox`
+  (senza `allow-same-origin`) la pagina archiviata ha origine anonima, e
+  `Cross-Origin-Resource-Policy: same-site` faceva rifiutare al browser tutti i
+  suoi CSS e le sue immagini, anche quelli scaricati correttamente: le copie
+  statiche apparivano come testo semplice. In
+  `deploy/apache-archives.conf.sample`: `Cross-Origin-Resource-Policy:
+  cross-origin` e `style-src 'self' data: blob: 'unsafe-inline'`. Gli script
+  restano vietati e immagini, font e frame restano su `default-src 'self'`:
+  nessuna richiesta esce dall'archivio.
+- **PDF vuoto.** Il visore PDF integrato nei browser non funziona dentro la
+  sandbox: `page.pdf` (prodotto dal Chromium della cattura) viene ora servito
+  senza CSP.
+- **Titolo con entità visibili.** Il `<title>` estratto veniva codificato due
+  volte: la scheda mostrava `&#8211;` alla lettera. Le entità vengono decodificate
+  prima, anche per i titoli già nel DB (ri-catture).
+
+### Novità
+
+- **Screenshot a pagina intera.** `chromium --screenshot` cattura solo la
+  finestra (`--window-size`, 1366×900), non la pagina, nonostante quanto
+  dichiarato finora. `app/fullshot.py` (nuovo, solo libreria standard) pilota lo
+  stesso Chromium, con le stesse opzioni e lo stesso proxy filtrante, sul
+  protocollo DevTools attraverso una pipe (`--remote-debugging-pipe`, nessuna
+  porta aperta): aspetta il load e la quiete della rete, scorre la pagina per far
+  caricare le immagini lazy, misura il documento e lo cattura fino a 15.000 px.
+  Se non riesce, `worker.sh` ripiega sul metodo precedente.
+- README: installazione di `monolith` dal binario ufficiale con verifica SHA-256.
+
 ## 2026-10-13 — Proxy filtrante anche per le catture di pagina
 
 ### Sicurezza
