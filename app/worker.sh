@@ -246,11 +246,35 @@ if [ -n "$CHROME" ]; then
             --hide-scrollbars --force-color-profile=srgb --window-size=1366,900
             --virtual-time-budget=8000 --run-all-compositor-stages-before-draw
             --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium" "${CHR_PROXY[@]}")
+  # --screenshot cattura solo la finestra (1366x900): la pagina intera la
+  # cattura fullshot.py, che pilota lo stesso Chromium, con le stesse opzioni e
+  # lo stesso proxy, sul protocollo DevTools (pipe, nessuna porta aperta):
+  # misura l'altezza del documento e la cattura fino a SHOT_MAX_H pixel. Al
+  # posto di --virtual-time-budget aspetta il load e la quiete della rete.
+  # Se non riesce si ripiega su --screenshot.
+  SHOT_MAX_H=15000
+  SHOT_OPTS=()
+  for o in "${CHR_OPTS[@]}"; do [[ "$o" == --virtual-time-budget=* ]] || SHOT_OPTS+=("$o"); done
+  SHOT_OK=0
+  if command -v python3 >/dev/null 2>&1 && [ -f "$APPDIR/fullshot.py" ]; then
+    if [ -n "$TIMEOUT" ]; then
+      "$TIMEOUT" 150 python3 "$APPDIR/fullshot.py" "$ROOT/shot.png" "$RENDER_URL" "$SHOT_MAX_H" "$CHROME" "${SHOT_OPTS[@]}" && SHOT_OK=1
+    else
+      python3 "$APPDIR/fullshot.py" "$ROOT/shot.png" "$RENDER_URL" "$SHOT_MAX_H" "$CHROME" "${SHOT_OPTS[@]}" && SHOT_OK=1
+    fi
+    [ "$SHOT_OK" -eq 1 ] || log "screenshot a pagina intera fallito, ripiego sulla sola finestra"
+    rm -f "$ROOT/shot.png.tmp"
+  fi
+  if [ "$SHOT_OK" -eq 0 ]; then
+    if [ -n "$TIMEOUT" ]; then
+      "$TIMEOUT" 150 "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
+    else
+      "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
+    fi
+  fi
   if [ -n "$TIMEOUT" ]; then
-    "$TIMEOUT" 150 "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
     "$TIMEOUT" 210 "$CHROME" "${CHR_OPTS[@]}" --no-pdf-header-footer --print-to-pdf="$ROOT/page.pdf" "$RENDER_URL" || log "pdf fallito"
   else
-    "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
     "$CHROME" "${CHR_OPTS[@]}" --no-pdf-header-footer --print-to-pdf="$ROOT/page.pdf" "$RENDER_URL" || log "pdf fallito"
   fi
 else
