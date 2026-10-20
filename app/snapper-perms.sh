@@ -48,6 +48,7 @@ ensure_dir(){
     [ "$cm" != "$mode" ]  && { log "[MODE] $d $cm -> $mode"; [ "$FIX" -eq 1 ] && chmod "$mode" "$d"; }
     [ "$co" != "$owner:$group" ] && { log "[OWN]  $d $co -> $owner:$group"; [ "$FIX" -eq 1 ] && chown "$owner:$group" "$d"; }
   fi
+  return 0
 }
 ensure_file(){
   local f="$1" mode="$2" owner="$3" group="$4"
@@ -55,6 +56,7 @@ ensure_file(){
   local cm co; cm=$(stat -c '%a' "$f" || echo '?'); co=$(stat -c '%U:%G' "$f" || echo '?:?')
   [ "$cm" != "$mode" ]  && { log "[MODE] $f $cm -> $mode"; [ "$FIX" -eq 1 ] && chmod "$mode" "$f"; }
   [ "$co" != "$owner:$group" ] && { log "[OWN]  $f $co -> $owner:$group"; [ "$FIX" -eq 1 ] && chown "$owner:$group" "$f"; }
+  return 0
 }
 
 recur_app(){
@@ -96,6 +98,7 @@ recur_arch(){
 recur_secret(){
   [ -d "$SECRETDIR" ] && ensure_dir "$SECRETDIR" 750 root "$WEBGROUP"
   [ -e "$SECRET" ]    && ensure_file "$SECRET"   640 root "$WEBGROUP"
+  return 0
 }
 
 summary(){
@@ -112,5 +115,6 @@ main(){
   recur_app; recur_data; recur_arch; recur_secret
   log "Completato."
   [ "$FIX" -ne 1 ] && log "Nessuna modifica applicata. Riesegui con --fix."
+  return 0
 }
 main "$@"
