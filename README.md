@@ -14,6 +14,14 @@ cattura. Nessun framework, nessun database server, nessuna build. Dipende solo
 da strumenti di sistema comuni (`wget`, `chromium`, `w3m`, `zip`); alcuni extra
 sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 
+![Il provino: ogni cattura è un fotogramma, con stato e file](docs/img/provino.jpg)
+
+| Visore WARC | Fondo di una scheda |
+|---|---|
+| ![Le risposte archiviate, una per riga](docs/img/warc.jpg) | ![Impronta, marca temporale e file della prova](docs/img/scheda.jpg) |
+
+*Archivio di prova con pagine scelte per l'occasione; la marca temporale qui non è attiva.*
+
 ## Caratteristiche
 
 - **Cattura in una sola sessione**: Chromium apre la pagina viva una volta e da lì
