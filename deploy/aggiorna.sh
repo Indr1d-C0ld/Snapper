@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Aggiorna un'installazione di Snapper, con prova generale, backup e ritorno indietro.
+#
+#   sudo bash deploy/aggiorna.sh                      aggiorna
+#   sudo bash deploy/aggiorna.sh --prova              solo la prova generale: non cambia nulla
+#   sudo bash deploy/aggiorna.sh --torna-indietro [cartella]
+#                                                     rimette il codice di prima (ultimo backup)
+#
+# La prova generale usa una copia di codice, configurazione e database: se fallisce,
+# l'installazione non viene toccata. Se qualcosa va storto dopo, il codice torna da
+# solo com'era. Le prove archiviate, config.php e /etc/snapper non vengono modificati.
+set -Eeuo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" LC_ALL=C.UTF-8
+umask 022
+PKG="$(cd "$(dirname "$0")/.." && pwd)"
+APP=/var/www/html/snapper
+DATA=/srv/snapshots
+DB="$DATA/snapper.db"
+BACKUPS=/var/backups/snapper-aggiornamenti
+MODE="${1:-aggiorna}"
+cd /
+
+dico(){ printf '\n>> %s\n' "$*"; }
+ok(){   printf '   ok: %s\n' "$*"; }
+nota(){ printf '   ATTENZIONE: %s\n' "$*"; }
+basta(){ printf '\nERRORE: %s\n' "$*" >&2; exit 1; }
+www(){ runuser -u www-data -- "$@"; }
+
+case "$MODE" in aggiorna|--prova|--torna-indietro) ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
+[ "$(id -u)" -eq 0 ] || basta "serve root: sudo bash $0 $*"
+[ -f "$APP/config.php" ] && [ -f "$DB" ] || basta "Snapper non risulta installato in $APP con i dati in $DATA"
+
+W="$(mktemp -d /var/tmp/snapper-aggiorna.XXXXXX)"
+chmod 755 "$W"
+trap 'rm -rf -- "${W:?}"' EXIT
+
+# ---- blocco: niente catture nuove mentre si cambia il codice -------------------
+# E' il lucchetto della coda di Snapper: le richieste restano in attesa e le
+# riprende il cron. Una cattura gia' in corso, invece, va lasciata finire.
+blocca(){
+  exec 9<>"$DATA/.queue.lock"
+  flock -w 30 9 || basta "la coda di Snapper e' occupata: riprova fra qualche minuto"
+  if pgrep -u www-data -f "$APP/(worker\.sh|wiki-worker\.php|crawl-worker\.php|fullshot\.py|capture\.py)" >/dev/null; then
+    basta "c'e' una cattura in corso: riprova quando ha finito (non ho cambiato nulla)"
+  fi
+}
+
+# sostituzione atomica: chi sta leggendo il file vecchio continua a leggere quello
+posa(){ # origine destinazione
+  local tmp="$2.nuovo.$$" m=644
+  case "$2" in *.sh) m=755 ;; esac
+  install -D -o www-data -g www-data -m "$m" "$1" "$tmp"
+  mv -f "$tmp" "$2"
+}
+# toglie un solo file dell'applicazione, indicato con il percorso relativo
+togli(){
+  case "$1" in ""|/*|*..*|config.php) basta "nome di file non ammesso: $1" ;; esac
+  rm -f -- "${APP:?}/${1:?}"
+}
+elenco(){ ( cd "$1" && find . -type f ! -name config.php ! -name config.sample.php ! -path '*/__pycache__/*' -printf '%P\n' | sort ); }
+
+web(){ # percorso codice-atteso
+  local c; c="$(curl -s -o /dev/null -m 20 -w '%{http_code}' "http://127.0.0.1/snapper/$1" || true)"
+  [ "$c" = "$2" ] || { echo "   /snapper/$1 risponde $c, atteso: $2"; return 1; }
+}
+controlla_web(){ web login.php 200 && web index.php 302 && web assets/snapper.css 200; }
+
+# ---- ritorno indietro ----------------------------------------------------------
+ripristina(){ # cartella di backup
+  local b="$1" t="$W/ripristino" f
+  mkdir "$t"
+  tar -xzf "$b/app.tar.gz" -C "$t" || return 1
+  while IFS= read -r f; do posa "$t/snapper/$f" "$APP/$f" || return 1; done < <(elenco "$t/snapper")
+  while IFS= read -r f; do togli "$f"; done < "$b/file-aggiunti.txt"
+  bash "$b/install-browser.sh" --remove >/dev/null
+}
+if [ "$MODE" = "--torna-indietro" ]; then
+  B="${2:-$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n1)}"
+  [ -n "$B" ] && [ -f "$B/app.tar.gz" ] && [ -f "$B/file-aggiunti.txt" ] || basta "nessun backup utilizzabile in $BACKUPS"
+  dico "Rimetto il codice salvato in $B"
+  blocca
+  ripristina "$B" || basta "ripristino incompleto: il codice e' in $B/app.tar.gz"
+  sleep 3
+  controlla_web || basta "codice ripristinato, ma l'interfaccia non risponde come previsto"
+  ok "codice di prima al suo posto, servizio del browser tolto"
+  echo "   Il database resta quello attuale: le colonne nuove non disturbano il codice vecchio"
+  echo "   e le catture fatte nel frattempo non vanno perse. La copia di prima e' $B/snapper.db.gz"
+  exit 0
+fi
+
+# ---- 1) controlli --------------------------------------------------------------
+dico "Controlli"
+for c in php python3 chromium curl wget zip sqlite3 runuser flock pgrep sha256sum pdftotext; do
+  command -v "$c" >/dev/null || basta "manca il comando $c"
+done
+# si lavora su una copia di root: l'originale sta in una home
+mkdir "$W/pkg"
+cp -r "$PKG/app" "$PKG/deploy" "$W/pkg/"
+chmod -R u=rwX,go=rX "$W/pkg"
+if [ -f "$PKG/SHA256SUMS" ]; then
+  ( cd "$W/pkg" && sha256sum -c --quiet --strict "$PKG/SHA256SUMS" ) || basta "il pacchetto e' incompleto o alterato"
+  [ "$(find "$W/pkg" -type f | wc -l)" -eq "$(wc -l < "$PKG/SHA256SUMS")" ] || basta "il pacchetto contiene file in piu'"
+  ok "pacchetto integro"
+else
+  nota "pacchetto senza SHA256SUMS: integrita' non verificata"
+fi
+NEW="$W/pkg/app"
+if [ -f "$PKG/VERSIONE-PRIMA.sha256" ]; then
+  while IFS= read -r f; do
+    h="$(sha256sum < "$APP/$f" | cut -d' ' -f1)"
+    grep -qxF "$h  $f" "$PKG/VERSIONE-PRIMA.sha256" && continue
+    [ -f "$NEW/$f" ] && [ "$h" = "$(sha256sum < "$NEW/$f" | cut -d' ' -f1)" ] && continue
+    basta "$APP/$f non e' ne' la versione di prima ne' quella nuova: e' una modifica fatta a mano, che andrebbe persa"
+  done < <(elenco "$APP")
+  ok "nessuna modifica locale nel codice installato"
+fi
+for f in "$NEW"/*.php; do php -l "$f" >/dev/null || basta "sintassi di $f"; done
+for f in "$NEW"/*.sh "$W"/pkg/deploy/*.sh; do bash -n "$f" || basta "sintassi di $f"; done
+[ "$(df -Pk "$DATA" | awk 'NR==2{print $4}')" -gt 1048576 ] || basta "meno di 1 GB libero"
+controlla_web || basta "l'interfaccia non risponde gia' adesso: prima va sistemata quella"
+ok "strumenti, spazio e interfaccia a posto"
+
+# ---- 2) prova generale su una copia --------------------------------------------
+dico "Prova generale su una copia (non tocca l'installazione)"
+P="$W/prova"
+mkdir -p "$P/dati" "$P/archivi"
+chmod 700 "$P"
+cp -r "$NEW" "$P/app"
+sed -e "s#/srv/snapshots#$P/dati#g" -e "s#/var/www/html/archives#$P/archivi#g" \
+    -e "s#/var/www/html/snapper#$P/app#g" "$APP/config.php" > "$P/app/config.php"
+sqlite3 "$DB" ".backup '$P/dati/snapper.db'"
+# nella copia la coda va svuotata, o la prova avvierebbe catture vere
+sqlite3 "$P/dati/snapper.db" "DELETE FROM snapshots WHERE status IN ('pending','running')"
+chown -R www-data:www-data "$P"
+PDB="$(www php -r 'require $argv[1]; echo DB_PATH,"|",DATA_DIR,"|",ARCH_DIR,"|",QUEUE_LOCK;' "$P/app/config.php")"
+[ "$PDB" = "$P/dati/snapper.db|$P/dati|$P/archivi|$P/dati/.queue.lock" ] \
+  || basta "config.php usa percorsi non standard: la prova non sarebbe separata dai dati veri"
+www env SNAPPER_DB="$P/dati/snapper.db" php "$P/app/migrate.php" | sed 's/^/   /'
+
+prova_cattura(){ # codice precedente browser-atteso
+  local s="$1" prev="$2" atteso="$3" d="$P/dati/$1" r ots diff f
+  www sqlite3 "$P/dati/snapper.db" "INSERT INTO snapshots(short,url,status,parent_short) VALUES('$s','https://example.com/','running',NULLIF('$prev',''))"
+  : > "$P/dati/worker.log"
+  chown www-data:www-data "$P/dati/worker.log"
+  www env SNAPPER_DATA="$P/dati" SNAPPER_ARCH="$P/archivi" SNAPPER_APP="$P/app" \
+    bash "$P/app/worker.sh" "$s" https://example.com/ >/dev/null 2>&1 9>&- || true
+  r="$(www sqlite3 "$P/dati/snapper.db" "SELECT status||'|'||COALESCE(quality,'')||'|'||COALESCE(http_status,'')||'|'||COALESCE(ots_status,'')||'|'||COALESCE(diff_pct,'') FROM snapshots WHERE short='$s'")"
+  if [[ "$r" != "ready|ok|200|"* ]] || ! grep -q "$atteso" "$P/dati/worker.log"; then
+    echo "   esito: $r"
+    tail -n 25 "$P/dati/worker.log" | sed 's/^/   | /'
+    return 1
+  fi
+  for f in shot.png page.pdf text.txt dom.html page.singlefile.html capture.json bundle.zip "warc/$s.warc.gz" site/index.html; do
+    [ -s "$d/$f" ] || { echo "   manca $f"; return 1; }
+  done
+  ( cd "$d" && sha256sum -c --quiet SHA256SUMS ) || return 1
+  if grep -q 'monolith fallito' "$P/dati/worker.log"; then nota "monolith non ha funzionato: usato il DOM"; fi
+  IFS='|' read -r _ _ _ ots diff <<<"$r"
+  if [ "$ots" != stamped ] || [ ! -s "$d/SHA256SUMS.ots" ]; then nota "marca OpenTimestamps non ottenuta (ots assente o calendari irraggiungibili)"; fi
+  if [ -n "$prev" ] && [ -z "$diff" ]; then nota "confronto visivo non calcolato (ImageMagick assente?)"; fi
+  return 0
+}
+prova_cattura prova01 "" 'capture: browser' || basta "prova generale fallita: l'installazione non e' stata toccata"
+ok "cattura completa: immagine, PDF, testo, WARC, copia statica, manifesto, ZIP"
+if [ "$MODE" = "--prova" ]; then
+  dico "Prova riuscita, nulla e' cambiato. Per aggiornare: sudo bash $0"
+  exit 0
+fi
+
+# ---- 3) backup -----------------------------------------------------------------
+dico "Backup"
+blocca
+B="$BACKUPS/$(date +%Y%m%d-%H%M%S)"
+install -d -m 700 "$BACKUPS" "$B"
+tar -czf "$B/app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
+sqlite3 "$DB" ".backup '$B/snapper.db'"
+[ "$(sqlite3 "$B/snapper.db" 'PRAGMA quick_check')" = ok ] || basta "la copia del database non e' integra (non ho cambiato nulla)"
+gzip "$B/snapper.db"
+comm -13 <(elenco "$APP") <(elenco "$NEW") > "$B/file-aggiunti.txt"
+cp "$W/pkg/deploy/install-browser.sh" "$B/"
+ok "codice e database in $B"
+
+# ---- 4) aggiornamento ----------------------------------------------------------
+annulla(){
+  trap - ERR INT TERM HUP
+  printf '\nQualcosa non va: rimetto il codice di prima.\n' >&2
+  if ripristina "$B" && sleep 3 && controlla_web; then
+    echo "Codice di prima al suo posto." >&2
+  else
+    echo "RIPRISTINO INCOMPLETO: il codice di prima e' in $B/app.tar.gz" >&2
+  fi
+  exit 1
+}
+dico "Aggiornamento"
+trap annulla ERR INT TERM HUP
+www php "$NEW/migrate.php" | sed 's/^/   /'              # prima lo schema, poi il codice
+while IFS= read -r f; do posa "$NEW/$f" "$APP/$f"; done < <(elenco "$NEW")
+if [ -f "$PKG/VERSIONE-PRIMA.sha256" ]; then             # file che la versione nuova non ha piu'
+  while read -r _ f; do
+    if [ ! -e "$NEW/$f" ]; then togli "$f"; fi
+  done < "$PKG/VERSIONE-PRIMA.sha256"
+fi
+sleep 3                                                  # opcache rilegge i file ogni 2 s
+controlla_web
+web capture.py 403 || nota "Apache serve i file .py: vedi deploy/apache-archives.conf.sample"
+[ "${SNAPPER_PROVA_GUASTO:-}" != 1 ]                     # solo per i test del ripristino
+ok "codice nuovo installato, interfaccia attiva"
+
+# ---- 5) browser isolato --------------------------------------------------------
+dico "Browser isolato"
+ISOLATO=1
+if bash "$W/pkg/deploy/install-browser.sh" 9>&-; then
+  prova_cattura prova02 prova01 'servizio isolato'
+  ok "cattura completa attraverso il servizio isolato"
+else
+  ISOLATO=0
+  nota "servizio non attivo: Snapper usa il browser locale, comunque con la sandbox"
+fi
+trap - ERR INT TERM HUP
+
+if [ "$ISOLATO" = 1 ]; then dico "FATTO. Snapper e' aggiornato e il browser gira isolato."
+else dico "Snapper e' aggiornato, ma SENZA browser isolato."; fi
+echo "   Backup:            $B"
+echo "   Tornare indietro:  sudo bash $PKG/deploy/aggiorna.sh --torna-indietro"
+[ "$ISOLATO" = 1 ] || exit 3

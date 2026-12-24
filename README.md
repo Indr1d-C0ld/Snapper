@@ -93,6 +93,7 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `app/worker.sh` | worker di cattura: coordina browser, copie, diff, qualità, hash, ZIP |
 | `app/capture.py` | cattura in una sessione di Chromium (protocollo DevTools via pipe): PNG, PDF, testo, DOM, WARC, dati di acquisizione |
 | `deploy/install-browser.sh` | installa e collauda il browser isolato (`snapper-browser.socket`, `snapper-browser@.service`) |
+| `deploy/aggiorna.sh`, `deploy/pacchetto.sh` | aggiornamento con prova generale, backup e ritorno indietro |
 | `tests/` | test automatici, eseguiti anche da GitHub Actions |
 | `app/worker-db.php` | scritture DB del worker via prepared statement |
 | `app/drain.php` | avvio dei lavori in coda entro `MAX_CONCURRENCY` (`flock`) |
@@ -203,6 +204,27 @@ sudo logrotate -d /etc/logrotate.d/snapper     # verifica a vuoto
 L'app presuppone di essere servita sotto `/snapper/` con gli archivi sotto
 `/archives/` sullo stesso host (rivedi i percorsi in `config.php` e i redirect
 in-app se cambi prefisso).
+
+## Aggiornamento
+
+Dal clone, si prepara una cartella con le impronte della versione installata:
+
+```bash
+bash deploy/pacchetto.sh <commit installato> /tmp/snapper-aggiornamento
+```
+
+La si copia sul server e lì si lancia:
+
+```bash
+sudo bash snapper-aggiornamento/deploy/aggiorna.sh
+```
+
+`aggiorna.sh` si ferma se trova modifiche fatte a mano; fa una cattura di prova con una
+copia di codice e database; salva codice e database in
+`/var/backups/snapper-aggiornamenti/`; aggiorna schema, codice e browser isolato; ripete
+la cattura. Se qualcosa non va dopo il backup, rimette da solo il codice di prima. Con
+`--prova` esegue solo la prova, con `--torna-indietro` ripristina l'ultimo backup. Prove
+archiviate, `config.php` e `/etc/snapper` non vengono toccati.
 
 ## Wikipedia
 

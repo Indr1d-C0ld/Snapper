@@ -2,8 +2,9 @@
 
 ## 2026-12-24 — Cattura affidabile e browser isolato
 
-**Dopo l'aggiornamento**: `migrate.php` va eseguito *prima* di copiare gli altri file
-(colonne `started_at` e `quality`), poi `sudo bash deploy/install-browser.sh`.
+**Per aggiornare**: `deploy/aggiorna.sh` (vedi README). A mano: `migrate.php` va eseguito
+*prima* di copiare gli altri file (colonne `started_at` e `quality`), poi
+`sudo bash deploy/install-browser.sh`.
 
 ### Sicurezza
 
@@ -30,7 +31,9 @@
 - `app/capture.py` (sostituisce `fullshot.py`): una sessione per tutti gli artefatti,
   WARC della pagina (nel visore WARC), `capture.json`, `connessioni.txt`, miniature.
 - Rifiuto automatico dei cookie, giudizio di qualità con «Da rivedere».
-- Test automatici e GitHub Actions.
+- `deploy/aggiorna.sh`: prova generale su una copia, backup, aggiornamento e ritorno
+  indietro, automatico in caso di guasto.
+- Test automatici e GitHub Actions, compreso un aggiornamento completo su Debian 13.
 
 ## 2026-10-20 — Correzioni emerse da un ripristino completo
 

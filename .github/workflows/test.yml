@@ -16,7 +16,7 @@ jobs:
         run: |
           for f in app/*.php tests/*.php; do php -l "$f"; done
           python3 -m compileall -q app bot tests
-          shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/install-browser.sh
+          shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/*.sh tests/*.sh
       - name: Test
         # come in esercizio: utente senza privilegi e sandbox attiva
         run: |
@@ -24,3 +24,23 @@ jobs:
           useradd -m prova
           chown -R prova: .
           runuser -u prova -- env HOME=/home/prova python3 -m unittest discover -s tests -v
+
+  aggiornamento:
+    # installazione vera (systemd, Apache, root) della versione di ottobre, poi
+    # aggiornamento, guasto simulato e ritorno indietro
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Debian 13 con systemd
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker build -t snapper-prova - <<'FINE'
+          FROM debian:trixie
+          RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo git ca-certificates apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip chromium python3 curl wget w3m zip poppler-utils imagemagick sqlite3 procps
+          CMD ["/sbin/init"]
+          FINE
+          docker run -d --name prova --privileged --cgroupns=private --tmpfs /run -v "$PWD:/repo:ro" snapper-prova
+          sleep 8
+      - name: Aggiornamento e ritorno indietro
+        run: docker exec prova bash /repo/tests/prova-aggiornamento.sh
