@@ -51,6 +51,10 @@ $want = [
     // riepilogo dei cambiamenti rispetto alla versione precedente (JSON):
     // sorveglianza di voci e siti, ricatture; lo legge il bot per gli avvisi
     'summary'      => 'TEXT',
+    // avvio effettivo del worker: ts è la richiesta, e in coda si può stare a lungo
+    'started_at'   => 'DATETIME',
+    // giudizio sulla cattura: ok, http, bloccata, errore, vuota, parziale
+    'quality'      => 'TEXT',
 ];
 foreach ($want as $name => $type) {
     if (!in_array($name, $have, true)) {

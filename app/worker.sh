@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # /var/www/html/snapper/worker.sh
-# Cattura: mirror statico + HTML self-contained (monolith) + PNG piena pagina + PDF
-# + TXT (+ OCR fallback) + diff visivo + ZIP + SHA256SUMS (+ OpenTimestamps). FTS via PHP.
+# Cattura di una pagina. capture.py apre la pagina viva in una sola sessione di
+# Chromium (PNG, PDF, testo, DOM, WARC); wget e monolith aggiungono le copie
+# navigabili. Poi diff visivo, giudizio di qualita', SHA256SUMS su tutti i file,
+# OpenTimestamps, ZIP. FTS via PHP.
 
 set -Eeuo pipefail
 export LANG=C LC_ALL=C
@@ -16,10 +18,12 @@ case "$SHORT" in
   *[!A-Za-z0-9]*|"") echo "short non valido: $SHORT" >&2; exit 2 ;;
 esac
 
-ROOT="/srv/snapshots/${SHORT}"
-ARCH="/var/www/html/archives"
-LOG="/srv/snapshots/worker.log"
-APPDIR="/var/www/html/snapper"
+# Le variabili SNAPPER_* servono solo ai test: in produzione valgono i predefiniti.
+DATA="${SNAPPER_DATA:-/srv/snapshots}"
+ROOT="$DATA/${SHORT}"
+ARCH="${SNAPPER_ARCH:-/var/www/html/archives}"
+LOG="$DATA/worker.log"
+APPDIR="${SNAPPER_APP:-/var/www/html/snapper}"
 DBHELP="$APPDIR/worker-db.php"
 PHP="$(command -v php || echo /usr/bin/php)"
 
@@ -30,7 +34,6 @@ export XDG_CONFIG_HOME="$ROOT/.home/.config"
 
 WGET="$(command -v wget || true)"
 CURL="$(command -v curl || true)"
-CHROME="$(command -v chromium || command -v chromium-browser || true)"
 W3M="$(command -v w3m || true)"
 ZIP="$(command -v zip || true)"
 MONOLITH="$(command -v monolith || true)"
@@ -38,7 +41,9 @@ OTS="$(command -v ots || true)"
 TIMEOUT="$(command -v timeout || true)"
 SHA="$(command -v sha256sum || true)"
 
-UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150 Safari/537.36"
+# stessa versione del browser che fa la cattura: curl e wget non devono dichiararne un'altra
+CHROME_V="$({ chromium --version || chromium-browser --version; } 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_V:-155}.0.0.0 Safari/537.36"
 HDR_ACCEPT="text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
 HDR_LANG="it-IT,it;q=0.9,en;q=0.8"
 
@@ -60,6 +65,7 @@ trap 'fail "errore imprevisto alla riga $LINENO"' ERR
 # pure invisibile. Su EXIT, quindi vale anche per i fallimenti.
 cleanup_home(){
   [ -n "${PROXY_PID:-}" ] && kill "$PROXY_PID" 2>/dev/null || true
+  [ -n "${PROXY_SOCK:-}" ] && rm -f "$PROXY_SOCK" 2>/dev/null || true
   [ -n "${ROOT:-}" ] && rm -rf "$ROOT/.home" 2>/dev/null || true
 }
 trap cleanup_home EXIT
@@ -83,7 +89,7 @@ URL_HOST="$(host_of_url "$URL")"
 # inesistente supera la guardia e piu' avanti finiamo per archiviare (e
 # marcare temporalmente) la pagina d'errore del browser.
 host_resolves "$URL_HOST" || fail "host non risolvibile: $URL_HOST"
-host_is_private "$URL_HOST" && fail "host non pubblico: $URL_HOST"
+if [ "${SNAPPER_TEST:-}" != "1" ] && host_is_private "$URL_HOST"; then fail "host non pubblico: $URL_HOST"; fi
 
 # ---- prove di tipo Wikipedia: le esegue wiki-worker.php ------------------
 # Il tipo si legge dal database, non dall'URL: un link a Wikipedia salvato
@@ -102,7 +108,7 @@ if [ "$KIND" = "site" ]; then
 fi
 
 umask 022
-mkdir -p "$ROOT/site" "$ROOT/.home/.cache" "$ROOT/.home/.config" "$ARCH" \
+mkdir -p "$ROOT/site" "$ROOT/warc" "$ROOT/.home/.cache" "$ROOT/.home/.config" "$ARCH" \
   || fail "impossibile creare $ROOT o $ARCH"
 log "START $SHORT :: $URL"
 
@@ -111,23 +117,21 @@ log "START $SHORT :: $URL"
 # della pagina e JavaScript li controlla egress-proxy.py, connessione per
 # connessione (stesse regole del crawler dei siti). Se dev'essere attivo e non
 # parte, la cattura si ferma: meglio nessuna prova che una prova senza barriera.
-PROXY_PID=""; CHR_PROXY=()
+PROXY_PID=""; PROXY_PORT=""; PROXY_SOCK=""
 USE_PROXY="$("$PHP" -r 'require $argv[1]; echo (defined("WORKER_PROXY") && !WORKER_PROXY) ? 0 : 1;' "$APPDIR/config.php" 2>/dev/null || echo 1)"
 if [ "$USE_PROXY" = "1" ]; then
   SELF_IPS="$("$PHP" -r 'require $argv[1]."/config.php"; require $argv[1]."/lib.php"; require $argv[1]."/crawllib.php"; echo json_encode(crawl_self_ips());' "$APPDIR" 2>/dev/null || echo '[]')"
-  coproc PXY { exec python3 "$APPDIR/egress-proxy.py" "$SELF_IPS" 2>>"$ROOT/.home/proxy.log"; }
+  # cartella creata da install-browser.sh: se c'e', il proxy ascolta anche li'
+  # per il browser isolato, che non ha rete propria
+  [ -d /run/snapper-proxy ] && [ -w /run/snapper-proxy ] && PROXY_SOCK="/run/snapper-proxy/$SHORT.sock" && rm -f "$PROXY_SOCK"
+  PXARGS=("$SELF_IPS"); [ "${SNAPPER_TEST:-}" = "1" ] && PXARGS+=("${SNAPPER_TEST_ALLOW:-[]}")
+  coproc PXY { SNAPPER_PROXY_UNIX="$PROXY_SOCK" exec python3 "$APPDIR/egress-proxy.py" "${PXARGS[@]}" 2>>"$ROOT/.home/proxy.log"; }
   PROXY_PID="$PXY_PID"
-  PROXY_PORT=""
   read -r -t 10 -u "${PXY[0]}" PROXY_PORT || true
   [[ "$PROXY_PORT" =~ ^[0-9]+$ ]] || fail "proxy di sicurezza non avviato: cattura annullata (WORKER_PROXY in config.php)"
   PX="http://127.0.0.1:$PROXY_PORT"
   export http_proxy="$PX" https_proxy="$PX" HTTP_PROXY="$PX" HTTPS_PROXY="$PX" all_proxy="$PX" ALL_PROXY="$PX"
   unset no_proxy NO_PROXY
-  # Chromium: proxy esplicito, anche per il loopback, e nessuna risoluzione dei nomi in proprio
-  CHR_PROXY=(--proxy-server="$PX" "--proxy-bypass-list=<-loopback>"
-             "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1" --disable-quic --dns-prefetch-disable
-             --force-webrtc-ip-handling-policy=disable_non_proxied_udp --webrtc-ip-handling-policy=disable_non_proxied_udp
-             --disable-features=DnsOverHttps)
   log "proxy filtrante sulla porta $PROXY_PORT"
 fi
 
@@ -139,7 +143,7 @@ if [ -n "$CURL" ]; then
   HTTP_CODE="$(printf '%s' "$META" | cut -f1)"
   FINAL_URL="$(printf '%s' "$META" | cut -f2)"
   CTYPE="$(printf '%s' "$META" | cut -f3)"
-  if [ -n "$FINAL_URL" ] && host_is_private "$(host_of_url "$FINAL_URL")"; then
+  if [ "${SNAPPER_TEST:-}" != "1" ] && [ -n "$FINAL_URL" ] && host_is_private "$(host_of_url "$FINAL_URL")"; then
     fail "redirect verso host non pubblico: $(host_of_url "$FINAL_URL")"
   fi
   "$PHP" -r 'echo json_encode(["final_url"=>$argv[1]?:null,"http_status"=>$argv[2]?:null,"content_type"=>$argv[3]?:null]);' \
@@ -160,136 +164,97 @@ if [ -n "$CURL" ]; then
   fi
 fi
 
-# ---- 1) mirror statico (wget) ------------------------------------------
-if [ -n "$WGET" ]; then
-  WGET_OPTS=(
-    --no-verbose --page-requisites --convert-links --adjust-extension
-    --no-parent --execute robots=off --timeout=25 --tries=2 --quota=200m
-    --max-redirect=5 --user-agent="$UA"
-    --header="Accept: $HDR_ACCEPT" --header="Accept-Language: $HDR_LANG"
-    --header="Accept-Encoding: identity" --directory-prefix="$ROOT/site"
-  )
-  if [ -n "$TIMEOUT" ]; then
-    "$TIMEOUT" 300 "$WGET" "${WGET_OPTS[@]}" "$URL" || log "wget parziale, continuo"
-  else
-    "$WGET" "${WGET_OPTS[@]}" "$URL" || log "wget parziale, continuo"
-  fi
-else
-  log "wget assente, salto mirror"
-fi
-
-# ---- 2) entry HTML locale --------------------------------------------
-ENTRY="$(find "$ROOT/site" -type f \( -iname '*.html' -o -iname '*.htm' \) | head -n1 || true)"
-[ -z "$ENTRY" ] && ENTRY="$(find "$ROOT/site" -type f | head -n1 || true)"
-REL=""; [ -n "$ENTRY" ] && REL="${ENTRY#${ROOT}/site/}"
-
-# ---- 3) titolo (rispetta quello manuale nel DB) --------------------
-TITLE=""
-if [ -n "$ENTRY" ] && [ -s "$ENTRY" ]; then
-  TITLE="$(grep -iPo '(?<=<title>).*?(?=</title>)' "$ENTRY" | head -n1 | tr -d '\r' || true)"
-fi
+run_t(){ local t="$1"; shift; if [ -n "$TIMEOUT" ]; then "$TIMEOUT" "$t" "$@"; else "$@"; fi; }
+jget(){ [ -s "$ROOT/capture.json" ] || return 0
+  "$PHP" -r '$j=json_decode(file_get_contents($argv[1]),true);$v=$j[$argv[2]]??"";echo is_scalar($v)?$v:"";' "$ROOT/capture.json" "$1" || true; }
 CURTITLE="$(printf '{}' | "$PHP" "$DBHELP" get "$SHORT" | "$PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo $j["title"]??"";' || true)"
-[ -n "$CURTITLE" ] && TITLE="$CURTITLE"
-# Il <title> estratto è HTML grezzo: le entità (&#8211;, &amp;, …) vanno
-# decodificate qui, perché esc() più sotto le codifica di nuovo e la scheda
-# mostrerebbe "&#8211;" alla lettera. Vale anche per un titolo già nel DB
-# (resnap di catture vecchie, salvate prima di questa correzione).
-if [ -n "$TITLE" ]; then
-  TITLE="$("$PHP" -r 'echo html_entity_decode($argv[1], ENT_QUOTES | ENT_HTML5, "UTF-8");' "$TITLE" || printf '%s' "$TITLE")"
-fi
+TITLE=""; ENTRY=""; REL=""; QUALITY="ok"; QMSG=""; IS_PDF=0
+case "${CTYPE,,}" in application/pdf*|application/x-pdf*) IS_PDF=1 ;; esac
 
-# ---- 4) sorgente di rendering -------------------------------------
-RENDER_URL=""
-if [ -n "$ENTRY" ] && [ -s "$ENTRY" ] && grep -qsiE '<html|<!doctype|<head|<body' "$ENTRY"; then
-  RENDER_URL="file://$ENTRY"
-fi
-[ -z "$RENDER_URL" ] && { RENDER_URL="${FINAL_URL:-$URL}"; log "rendering su URL remoto"; }
-
-# ---- 5) pagina in un solo file: monolith se presente, altrimenti DOM post-JS ----
-SF="$ROOT/page.singlefile.html"
-if [ -n "$MONOLITH" ]; then
-  if [ -n "$TIMEOUT" ]; then
-    "$TIMEOUT" 120 "$MONOLITH" -o "$SF" "${FINAL_URL:-$URL}" || log "monolith fallito"
+# ---- 1) un PDF e' gia' il documento: si conserva l'originale, intatto ------
+if [ "$IS_PDF" -eq 1 ] && [ "${HTTP_CODE:-0}" -lt 400 ]; then
+  "$CURL" -sS -A "$UA" -L --max-redirs 5 --connect-timeout 15 --max-time 300 --max-filesize 524288000 \
+    -D "$ROOT/intestazioni.txt" -o "$ROOT/page.pdf" "${FINAL_URL:-$URL}" 2>>"$LOG" || log "download del PDF fallito"
+  head -c 1024 "$ROOT/page.pdf" 2>/dev/null | grep -qa '%PDF-' || fail "il server dichiara un PDF ma il file non lo e'"
+  if command -v pdftotext >/dev/null 2>&1; then
+    run_t 120 pdftotext -enc UTF-8 "$ROOT/page.pdf" - 2>/dev/null | head -c 5242880 > "$ROOT/text.txt" || log "testo del PDF non estratto"
+    TITLE="$(run_t 30 pdfinfo -enc UTF-8 "$ROOT/page.pdf" 2>/dev/null | sed -n 's/^Title:[[:space:]]*//p' | head -n1 || true)"
+    run_t 60 pdftoppm -png -r 110 -f 1 -l 1 -singlefile "$ROOT/page.pdf" "$ROOT/shot" 2>/dev/null || log "anteprima del PDF fallita"
   else
-    "$MONOLITH" -o "$SF" "${FINAL_URL:-$URL}" || log "monolith fallito"
+    log "poppler-utils assente: PDF conservato senza testo ne' anteprima"
   fi
-  [ -s "$SF" ] && log "single-file via monolith (self-contained)"
-fi
-if [ ! -s "$SF" ] && [ -n "$CHROME" ]; then
-  DD_OPTS=(--headless --no-sandbox --disable-gpu --disable-dev-shm-usage
-           --no-first-run --no-default-browser-check --disable-background-networking
-           --disable-component-update --disable-sync --disable-default-apps
-           --metrics-recording-only
-           --virtual-time-budget=8000 --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium" "${CHR_PROXY[@]}")
-  if [ -n "$TIMEOUT" ]; then
-    "$TIMEOUT" 90 "$CHROME" "${DD_OPTS[@]}" --dump-dom "$RENDER_URL" > "$SF" 2>/dev/null || log "dump-dom fallito"
-  else
-    "$CHROME" "${DD_OPTS[@]}" --dump-dom "$RENDER_URL" > "$SF" 2>/dev/null || log "dump-dom fallito"
+  [ -n "$TITLE" ] || TITLE="$("$PHP" -r 'echo rawurldecode(basename((string)parse_url($argv[1],PHP_URL_PATH)));' "${FINAL_URL:-$URL}" || true)"
+  if [ -s "$ROOT/shot.png" ] && command -v convert >/dev/null 2>&1; then
+    convert "$ROOT/shot.png" -resize 480x "$ROOT/thumb.webp" 2>/dev/null || true
   fi
-  if [ -s "$SF" ]; then
-    log "single-file via chromium --dump-dom (DOM post-JS, risorse non incorporate)"
-  else
-    rm -f "$SF"
-    log "single-file non disponibile (installa 'monolith' per una copia self-contained)"
-  fi
-fi
-
-# ---- 6) screenshot piena pagina + PDF (Chromium headless) ------
-if [ -n "$CHROME" ]; then
-  # I flag --disable-*: un archiviatore non deve contattare i servizi del
-  # browser (aggiornamento componenti, sync, GCM). Eliminano connessioni in
-  # uscita non richieste e il costo di inizializzazione al primo avvio.
-  CHR_OPTS=(--headless --no-sandbox --disable-gpu --disable-dev-shm-usage
-            --no-first-run --no-default-browser-check --disable-background-networking
-            --disable-component-update --disable-sync --disable-default-apps
-            --metrics-recording-only
-            --hide-scrollbars --force-color-profile=srgb --window-size=1366,900
-            --virtual-time-budget=8000 --run-all-compositor-stages-before-draw
-            --user-agent="$UA" "--user-data-dir=$ROOT/.home/.chromium" "${CHR_PROXY[@]}")
-  # --screenshot cattura solo la finestra (1366x900): la pagina intera la
-  # cattura fullshot.py, che pilota lo stesso Chromium, con le stesse opzioni e
-  # lo stesso proxy, sul protocollo DevTools (pipe, nessuna porta aperta):
-  # misura l'altezza del documento e la cattura fino a SHOT_MAX_H pixel. Al
-  # posto di --virtual-time-budget aspetta il load e la quiete della rete.
-  # Se non riesce si ripiega su --screenshot.
-  SHOT_MAX_H=15000
-  SHOT_OPTS=()
-  for o in "${CHR_OPTS[@]}"; do [[ "$o" == --virtual-time-budget=* ]] || SHOT_OPTS+=("$o"); done
-  SHOT_OK=0
-  if command -v python3 >/dev/null 2>&1 && [ -f "$APPDIR/fullshot.py" ]; then
-    if [ -n "$TIMEOUT" ]; then
-      "$TIMEOUT" 150 python3 "$APPDIR/fullshot.py" "$ROOT/shot.png" "$RENDER_URL" "$SHOT_MAX_H" "$CHROME" "${SHOT_OPTS[@]}" && SHOT_OK=1
-    else
-      python3 "$APPDIR/fullshot.py" "$ROOT/shot.png" "$RENDER_URL" "$SHOT_MAX_H" "$CHROME" "${SHOT_OPTS[@]}" && SHOT_OK=1
-    fi
-    [ "$SHOT_OK" -eq 1 ] || log "screenshot a pagina intera fallito, ripiego sulla sola finestra"
-    rm -f "$ROOT/shot.png.tmp"
-  fi
-  if [ "$SHOT_OK" -eq 0 ]; then
-    if [ -n "$TIMEOUT" ]; then
-      "$TIMEOUT" 150 "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
-    else
-      "$CHROME" "${CHR_OPTS[@]}" --screenshot="$ROOT/shot.png" "$RENDER_URL" || log "screenshot fallito"
-    fi
-  fi
-  if [ -n "$TIMEOUT" ]; then
-    "$TIMEOUT" 210 "$CHROME" "${CHR_OPTS[@]}" --no-pdf-header-footer --print-to-pdf="$ROOT/page.pdf" "$RENDER_URL" || log "pdf fallito"
-  else
-    "$CHROME" "${CHR_OPTS[@]}" --no-pdf-header-footer --print-to-pdf="$ROOT/page.pdf" "$RENDER_URL" || log "pdf fallito"
-  fi
+  log "PDF originale conservato"
 else
-  log "chromium assente, salto PNG/PDF"
-fi
-
-# ---- 7) testo (+ OCR di fallback) -----------------------------
-if [ -n "$W3M" ]; then
-  if [[ "$RENDER_URL" == file://* ]]; then
-    "$W3M" -dump "$RENDER_URL" | head -c 5242880 > "$ROOT/text.txt" || log "dump testo locale fallito"
+  # ---- 2) la pagina viva, in una sola sessione di Chromium -----------------
+  CAP=(python3 "$APPDIR/capture.py" run "$ROOT" "$URL")
+  [ -n "$PROXY_PORT" ] && CAP+=(--proxy-port "$PROXY_PORT")
+  [ -n "$PROXY_SOCK" ] && CAP+=(--proxy-socket "$PROXY_SOCK" --service "${SNAPPER_BROWSER:-/run/snapper-browser.sock}")
+  CAP_ERR=0
+  run_t 260 "${CAP[@]}" 2>>"$LOG" || CAP_ERR=1
+  if [ "$CAP_ERR" -eq 1 ]; then
+    log "cattura del browser fallita"
+    case "${CTYPE,,}" in
+      *html*|"") QUALITY="parziale"; QMSG="il browser non ha reso la pagina: restano solo le copie scaricate" ;;
+      *) QMSG="file conservato com'e': il browser non lo visualizza" ;;
+    esac
   else
-    "$W3M" -dump "${FINAL_URL:-$URL}" | head -c 5242880 > "$ROOT/text.txt" || log "dump testo remoto fallito"
+    QUALITY="$(jget qualita)"; QMSG="$(jget motivo)"; TITLE="$(jget title)"
+    # vale cio' che ha ricevuto il browser: alcuni siti rispondono 403 a curl e
+    # 200 a un browser (o viceversa), e la prova e' quella del browser
+    B_CODE="$(jget http_status)"
+    if [ -n "$B_CODE" ]; then
+      HTTP_CODE="$B_CODE"; FINAL_URL="$(jget final_url)"; CAP_WARN=""
+      [ "$QUALITY" = "http" ] && CAP_WARN="$QMSG"
+      "$PHP" -r 'echo json_encode(["final_url"=>$argv[1]?:null,"http_status"=>$argv[2]?:null,"content_type"=>$argv[3]?:null]);' \
+        "$FINAL_URL" "$HTTP_CODE" "$CTYPE" | "$PHP" "$DBHELP" meta "$SHORT" || true
+    fi
+    for x in warc.gz cdxj; do [ -f "$ROOT/pagina.$x" ] && mv "$ROOT/pagina.$x" "$ROOT/warc/$SHORT.$x"; done
+    [ -f "$ROOT/warc/$SHORT.cdxj" ] && sed -i "s/\"filename\": \"pagina.warc.gz\"/\"filename\": \"$SHORT.warc.gz\"/" "$ROOT/warc/$SHORT.cdxj"
+  fi
+
+  # ---- 3) copia statica navigabile (wget) ----------------------------------
+  if [ -n "$WGET" ]; then
+    WGET_OPTS=(
+      --no-verbose --page-requisites --convert-links --adjust-extension
+      --no-parent --execute robots=off --timeout=25 --tries=2 --quota=200m
+      --max-redirect=5 --user-agent="$UA"
+      --header="Accept: $HDR_ACCEPT" --header="Accept-Language: $HDR_LANG"
+      --header="Accept-Encoding: identity" --directory-prefix="$ROOT/site"
+      --output-file="$ROOT/.home/wget.log"
+    )
+    run_t 300 "$WGET" "${WGET_OPTS[@]}" "$URL" || log "wget parziale, continuo"
+    # il primo file salvato e' la pagina richiesta; gli altri sono risorse e
+    # riquadri (prenderne uno a caso con find apriva a volte un banner)
+    ENTRY="$(grep -aoP -m1 -- '-> "\K[^"]+' "$ROOT/.home/wget.log" || true)"
+    [ -f "$ENTRY" ] || ENTRY=""
+  fi
+  [ -n "$ENTRY" ] && REL="${ENTRY#"${ROOT}"/site/}"
+
+  # ---- 4) pagina in un solo file: monolith, altrimenti il DOM dopo il JavaScript
+  SF="$ROOT/page.singlefile.html"
+  if [ -n "$MONOLITH" ]; then
+    run_t 120 "$MONOLITH" -o "$SF" "${FINAL_URL:-$URL}" 2>>"$LOG" || log "monolith fallito"
+  fi
+  if [ ! -s "$SF" ] && [ -s "$ROOT/dom.html" ]; then cp "$ROOT/dom.html" "$SF"; fi
+  [ -s "$SF" ] || rm -f "$SF"
+
+  # ---- 5) testo di riserva, se il browser non ne ha dato -------------------
+  # via stdin e mai come file://: la pagina non deve poter richiamare file locali
+  if [ ! -s "$ROOT/text.txt" ] && [ -n "$W3M" ] && [ -n "$ENTRY" ] && grep -qsiE '<html|<!doctype|<body' "$ENTRY"; then
+    "$W3M" -dump -T text/html < "$ENTRY" 2>/dev/null | head -c 5242880 > "$ROOT/text.txt" || log "testo di riserva fallito"
   fi
 fi
-if command -v tesseract >/dev/null 2>&1 && [ -s "$ROOT/shot.png" ]; then
+
+# ---- 6) titolo (quello scritto a mano vince) + OCR di riserva -------------
+[ -n "$CURTITLE" ] && TITLE="$CURTITLE"
+if [ -n "$TITLE" ]; then
+  TITLE="$("$PHP" -r 'echo trim(preg_replace("/\s+/u"," ",html_entity_decode($argv[1], ENT_QUOTES | ENT_HTML5, "UTF-8")));' "$TITLE" || printf '%s' "$TITLE")"
+fi
+if [ "$QUALITY" = "ok" ] && command -v tesseract >/dev/null 2>&1 && [ -s "$ROOT/shot.png" ]; then
   if [ ! -s "$ROOT/text.txt" ] || [ "$(wc -c < "$ROOT/text.txt")" -lt 40 ]; then
     tesseract "$ROOT/shot.png" - -l ita+eng 2>/dev/null | head -c 5242880 > "$ROOT/text.txt" || true
     log "OCR di fallback applicato"
@@ -304,24 +269,28 @@ CAP_OK=0
 [ -s "$ROOT/shot.png" ] && CAP_OK=$((CAP_OK + 1))
 [ -s "$ROOT/text.txt" ] && [ "$(wc -c < "$ROOT/text.txt")" -ge 32 ] && CAP_OK=$((CAP_OK + 1))
 [ -n "$ENTRY" ] && [ -s "$ENTRY" ] && CAP_OK=$((CAP_OK + 1))
+[ -s "$ROOT/page.pdf" ] && CAP_OK=$((CAP_OK + 1))
 [ "$CAP_OK" -eq 0 ] && fail "nessun artefatto utile prodotto (ne' screenshot, ne' testo, ne' copia statica)"
+
+# L'avviso generico su HTTP 4xx c'e' gia': qui si aggiunge cio' che ha visto il browser.
+if [ -n "$QMSG" ] && [ "$QUALITY" != "http" ]; then CAP_WARN="$QMSG${CAP_WARN:+; $CAP_WARN}"; log "WARN $SHORT :: qualita' $QUALITY: $QMSG"; fi
 
 # ---- 8) diff visivo con la versione precedente della stessa catena ----
 DIFF_PCT=""
 PREV="$("$PHP" -r '
-  require "/var/www/html/snapper/config.php";
+  require $argv[2]."/config.php";
   $me=$argv[1];
   $r=db()->prepare("SELECT parent_short FROM snapshots WHERE short=?"); $r->execute([$me]);
   $p=$r->fetch(); $parent=($p && $p["parent_short"]) ? $p["parent_short"] : $me;
   $q=db()->prepare("SELECT short FROM snapshots WHERE status=\"ready\" AND short<>? AND (short=? OR parent_short=?) ORDER BY ts DESC LIMIT 1");
   $q->execute([$me,$parent,$parent]);
   $x=$q->fetch(); echo $x ? $x["short"] : "";
-' "$SHORT" 2>/dev/null || true)"
-if [ -n "$PREV" ] && [ -s "$ROOT/shot.png" ] && [ -s "/srv/snapshots/$PREV/shot.png" ] \
+' "$SHORT" "$APPDIR" 2>/dev/null || true)"
+if [ -n "$PREV" ] && [ -s "$ROOT/shot.png" ] && [ -s "$DATA/$PREV/shot.png" ] \
    && command -v compare >/dev/null 2>&1 && command -v convert >/dev/null 2>&1 \
    && command -v identify >/dev/null 2>&1; then
   W=1000; TMP="$ROOT/.home"
-  convert "/srv/snapshots/$PREV/shot.png" -resize ${W}x "$TMP/a.png" 2>/dev/null || true
+  convert "$DATA/$PREV/shot.png" -resize ${W}x "$TMP/a.png" 2>/dev/null || true
   convert "$ROOT/shot.png"                -resize ${W}x "$TMP/b.png" 2>/dev/null || true
   if [ -s "$TMP/a.png" ] && [ -s "$TMP/b.png" ]; then
     HA=$(identify -format '%h' "$TMP/a.png" 2>/dev/null || echo 0)
@@ -343,26 +312,31 @@ fi
 
 # ---- 9) redirect interno all'entry reale ----------------------
 if [ -n "$REL" ]; then
-  REL_ESC="$(printf '%s' "$REL" | sed 's/&/\&amp;/g')"
+  REL_ESC="$("$PHP" -r 'echo htmlspecialchars(implode("/",array_map("rawurlencode",explode("/",$argv[1]))),ENT_QUOTES);' "$REL")"
   cat > "$ROOT/site/index.html" <<HTML
 <!doctype html><meta charset="utf-8">
 <meta http-equiv="refresh" content="0; url=./$REL_ESC">
 <p>Vai alla copia: <a href="./$REL_ESC">$REL_ESC</a></p>
 HTML
 fi
-LINK="site/"; [ -n "$REL" ] && LINK="site/$REL"
+
+# ---- 9a) a quali indirizzi ci si e' collegati davvero --------------------
+if [ -s "$ROOT/.home/proxy.log" ] && grep -q '^CONNESSA ' "$ROOT/.home/proxy.log"; then
+  { echo "# Snapper · prova $SHORT · connessioni aperte (volte, nome:porta, indirizzo IP verificato)"
+    grep '^CONNESSA ' "$ROOT/.home/proxy.log" | cut -d' ' -f2- | sort | uniq -c | sort -rn; } > "$ROOT/connessioni.txt"
+fi
 
 # ---- 9b) richieste bloccate dal proxy: fanno parte della prova ----------
 # Tre casi diversi, da non confondere nella prova:
 #  - richieste della pagina verso indirizzi non ammessi: blocchi di sicurezza;
-#  - connessioni che Chromium apre da sé (canale push di Google, porta 5228);
+#  - connessioni che Chromium apre da sé (aggiornamenti, canale push di Google);
 #  - nomi che il DNS di casa non risolve (tipicamente filtri pubblicitari):
 #    mancherebbero anche senza proxy.
 if [ -s "$ROOT/.home/proxy.log" ] && grep -q '^BLOCCATA ' "$ROOT/.home/proxy.log"; then
   PL="$ROOT/.home/proxy.log"
-  SEC="$(grep '^BLOCCATA ' "$PL" | grep -v ':5228 ' | grep -v 'nome non risolvibile' || true)"
-  BRW="$(grep '^BLOCCATA ' "$PL" | grep ':5228 ' || true)"
-  DNS="$(grep '^BLOCCATA ' "$PL" | grep -v ':5228 ' | grep 'nome non risolvibile' || true)"
+  SEC="$(grep '^BLOCCATA ' "$PL" | grep -vE ':5228 |servizio del browser' | grep -v 'nome non risolvibile' || true)"
+  BRW="$(grep '^BLOCCATA ' "$PL" | grep -E ':5228 |servizio del browser' || true)"
+  DNS="$(grep '^BLOCCATA ' "$PL" | grep -vE ':5228 |servizio del browser' | grep 'nome non risolvibile' || true)"
   {
     echo "# Snapper · prova $SHORT · connessioni non avvenute durante la cattura"
     echo
@@ -389,18 +363,21 @@ if [ -s "$ROOT/.home/proxy.log" ] && grep -q '^BLOCCATA ' "$ROOT/.home/proxy.log
 fi
 
 # ---- 10) SHA256SUMS + OpenTimestamps ------------------------
+# Tutti i file della prova, copia statica e WARC compresi. Fuori restano solo la
+# scheda (index.*, che ots-upgrade.sh aggiorna), il manifesto stesso e lo ZIP.
 OTS_STATUS="none"
+rmdir "$ROOT/site" "$ROOT/warc" 2>/dev/null || true
 if [ -n "$SHA" ]; then
-  FILES=()
-  for f in shot.png page.pdf page.singlefile.html text.txt diff.png richieste-bloccate.txt; do
-    [ -s "$ROOT/$f" ] && FILES+=("$f")
-  done
-  if [ "${#FILES[@]}" -gt 0 ]; then
-    ( cd "$ROOT" && "$SHA" "${FILES[@]}" > SHA256SUMS 2>/dev/null ) || true
-  fi
-  if [ -n "$OTS" ] && [ -s "$ROOT/SHA256SUMS" ]; then
-    ( cd "$ROOT" && "$OTS" stamp SHA256SUMS >/dev/null 2>&1 ) && OTS_STATUS="stamped" || log "ots stamp fallito"
-  fi
+  ( cd "$ROOT" && find . -type f ! -path './.home/*' ! -path ./index.html ! -path ./index.css \
+      ! -path './SHA256SUMS*' ! -path ./bundle.zip -printf '%P\0' | sort -z | xargs -0 -r "$SHA" -- > SHA256SUMS )
+  # una schermata d'errore o un controllo anti-bot non e' la pagina: niente marca
+  case "$QUALITY" in
+    ok|http)
+      if [ -n "$OTS" ] && [ -s "$ROOT/SHA256SUMS" ]; then
+        ( cd "$ROOT" && "$OTS" stamp SHA256SUMS >/dev/null 2>&1 ) && OTS_STATUS="stamped" || log "ots stamp fallito"
+      fi ;;
+    *) log "qualita' $QUALITY: nessuna marca temporale" ;;
+  esac
 fi
 SHOT_SHA="$( [ -s "$ROOT/shot.png" ] && "$SHA" "$ROOT/shot.png" 2>/dev/null | cut -d' ' -f1 || true )"
 
@@ -411,10 +388,19 @@ T_H="$(esc "${TITLE:-$URL}")"; U_H="$(esc "$URL")"; FU_H="$(esc "${FINAL_URL:-$U
 # CSP sandbox degli archivi impedisce l'esecuzione di script, ma non deve
 # restare l'unica barriera.
 CODE_H="$(esc "${HTTP_CODE:-n/d}")"; CTYPE_H="$(esc "${CTYPE:-n/d}")"
-REL_H="$(esc "$LINK")"
 DIFF_CHIP=""
 [ -s "$ROOT/diff.png" ] && DIFF_CHIP='<a href="diff.png">Diff visivo'"${DIFF_PCT:+ (${DIFF_PCT}%)}"'</a>'
-SF_CHIP=""
+SF_CHIP=""; SITE_CHIP=""; SHOT_CHIP=""; SHOT_IMG=""; EXTRA_CHIP=""; WARN_ROW=""
+[ -n "$REL" ] && SITE_CHIP='<a href="site/index.html">Copia statica</a>'
+if [ -s "$ROOT/shot.png" ]; then
+  SHOT_CHIP='<a href="shot.png">Screenshot PNG</a>'; SHOT_IMG='<img class="shot" src="shot.png" alt="Screenshot">'
+fi
+[ -s "$ROOT/warc/$SHORT.warc.gz" ] && EXTRA_CHIP="$EXTRA_CHIP<a href=\"warc/$SHORT.warc.gz\">WARC</a>"
+[ -s "$ROOT/capture.json" ] && EXTRA_CHIP="$EXTRA_CHIP<a href=\"capture.json\">Dati di acquisizione</a>"
+[ -s "$ROOT/intestazioni.txt" ] && EXTRA_CHIP="$EXTRA_CHIP<a href=\"intestazioni.txt\">Intestazioni HTTP</a>"
+[ -s "$ROOT/connessioni.txt" ] && EXTRA_CHIP="$EXTRA_CHIP<a href=\"connessioni.txt\">Connessioni</a>"
+[ -n "$CAP_WARN" ] && WARN_ROW="<dt>Avvisi</dt><dd class=\"warn\">$(esc "$CAP_WARN")</dd>"
+PDF_LABEL="PDF"; [ "$IS_PDF" -eq 1 ] && PDF_LABEL="PDF originale"
 BLK_CHIP=""
 [ -s "$ROOT/richieste-bloccate.txt" ] && BLK_CHIP='<a href="richieste-bloccate.txt">Richieste bloccate</a>'
 [ -s "$ROOT/page.singlefile.html" ] && SF_CHIP='<a href="page.singlefile.html">Pagina (1 file)</a>'
@@ -438,6 +424,7 @@ cat > "$ROOT/index.css" <<'CSS'
  .chips a:hover{background:#e6dbc2}
  a{color:#7a5a12}
  .back{margin-top:1.4rem}
+ .warn{color:#a52a1d}
  .tabk .code{text-transform:none;letter-spacing:.04em}
 CSS
 cat > "$ROOT/index.html" <<HTML
@@ -449,7 +436,7 @@ cat > "$ROOT/index.html" <<HTML
 <div class="card">
  <div class="tabk">Snapper &middot; prova <span class="code">${SHORT}</span></div>
  <h1>${T_H}</h1>
- <img class="shot" src="shot.png" alt="Screenshot">
+ ${SHOT_IMG}
  <dl>
   <dt>Origine</dt><dd><a href="${U_H}" rel="noopener noreferrer">${U_H}</a></dd>
   <dt>URL finale</dt><dd>${FU_H}</dd>
@@ -457,17 +444,19 @@ cat > "$ROOT/index.html" <<HTML
   <dt>SHA-256 PNG</dt><dd>${SHOT_SHA:-n/d}</dd>
   <dt>Timestamp</dt><dd>OpenTimestamps: ${OTS_STATUS}</dd>
   <dt>Variazione</dt><dd>${DIFF_PCT:-n/d}${DIFF_PCT:+ % rispetto alla versione precedente}</dd>
+ ${WARN_ROW}
  </dl>
  <div class="chips">
-  <a href="${REL_H}">Copia statica</a>
+  ${SITE_CHIP}
   ${SF_CHIP}
-  <a href="shot.png">Screenshot PNG</a>
-  <a href="page.pdf">PDF</a>
+  ${SHOT_CHIP}
+  <a href="page.pdf">${PDF_LABEL}</a>
   <a href="text.txt">Testo</a>
   <a href="bundle.zip">Bundle ZIP</a>
   <a href="SHA256SUMS">SHA256SUMS</a>
   ${DIFF_CHIP}
   ${BLK_CHIP}
+  ${EXTRA_CHIP}
  </div>
  <p class="back"><a href="../">&larr; Indice archivio</a></p>
 </div></body></html>
@@ -488,8 +477,8 @@ END_TS=$(date +%s%3N); DUR=$((END_TS - START_TS))
   echo json_encode([
     "title"=>$argv[1],"size_bytes"=>(int)$argv[2],"sha256"=>$argv[3]?:null,
     "capture_ms"=>(int)$argv[4],"ots_status"=>$argv[5],"body_file"=>$argv[6],"diff_pct"=>$argv[7],
-    "warn"=>$argv[8],
-  ]);' "$TITLE" "$SIZE" "$SHOT_SHA" "$DUR" "$OTS_STATUS" "$ROOT/text.txt" "$DIFF_PCT" "$CAP_WARN" \
+    "warn"=>$argv[8],"quality"=>$argv[9],
+  ]);' "$TITLE" "$SIZE" "$SHOT_SHA" "$DUR" "$OTS_STATUS" "$ROOT/text.txt" "$DIFF_PCT" "$CAP_WARN" "$QUALITY" \
   | "$PHP" "$DBHELP" ready "$SHORT"
 
 log "DONE  $SHORT :: ready (${DUR}ms, $(numfmt --to=iec "$SIZE" 2>/dev/null || echo "${SIZE}B"))"

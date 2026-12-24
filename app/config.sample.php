@@ -24,6 +24,8 @@ const SESSION_ABS     = 43200;      // 12 h di durata massima
 // proxy filtrante egress-proxy.py: niente rete di casa, loopback o IP del server,
 // nemmeno via redirect o JavaScript. false = comportamento precedente.
 const WORKER_PROXY    = true;
+// Il browser gira nel servizio isolato snapper-browser, se installato
+// (deploy/install-browser.sh); altrimenti come utente web, ma con la sandbox di Chromium.
 
 /* ---- Segreti: preferisci un file FUORI dal document root -----------------
  * Crea /etc/snapper/auth.php con:

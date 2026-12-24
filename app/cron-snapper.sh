@@ -46,15 +46,15 @@ foreach ($due as $w) {
 # 2) svuota la coda rispettando MAX_CONCURRENCY
 "$PHP" "$APPDIR/drain.php"
 
-# 3) recupero worker "morti": running da oltre 30 min senza processo -> error
+# 3) recupero worker "morti": avviati (started_at, non richiesti) da oltre 30 min -> error
 "$PHP" -r '
 require "'"$APPDIR"'/config.php";
 $pdo = db();
 $stale = $pdo->query("SELECT short FROM snapshots WHERE status=\"running\" AND kind <> \"site\"
-  AND strftime(\"%s\",\"now\") - strftime(\"%s\",ts) > 1800")->fetchAll();
+  AND strftime(\"%s\",\"now\") - strftime(\"%s\",COALESCE(started_at,ts)) > 1800")->fetchAll();
 // i siti possono durare ore: sono "morti" solo se non aggiornano più
 // l avanzamento da 20 minuti (o non l hanno mai scritto dopo 30)
-foreach ($pdo->query("SELECT short, ts FROM snapshots WHERE status=\"running\" AND kind = \"site\"")->fetchAll() as $s) {
+foreach ($pdo->query("SELECT short, COALESCE(started_at,ts) ts FROM snapshots WHERE status=\"running\" AND kind = \"site\"")->fetchAll() as $s) {
   $p = DATA_DIR . "/" . $s["short"] . "/.progress.json";
   $age = is_file($p) ? time() - filemtime($p) : time() - strtotime($s["ts"] . " UTC");
   if ($age > (is_file($p) ? 1200 : 1800)) $stale[] = $s;

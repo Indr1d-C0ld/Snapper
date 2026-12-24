@@ -400,27 +400,27 @@ $proxy = null;
 $proxyPipes = [];
 $chrome = trim((string)shell_exec('command -v chromium || command -v chromium-browser'));
 if ($o['js'] && $chrome !== '') {
-    @mkdir("$root/.home/chromium", 0700, true);
+    @mkdir("$root/.home", 0700, true);
+    // per il browser isolato, che non ha rete: vedi worker.sh
+    $sock = is_writable('/run/snapper-proxy') ? "/run/snapper-proxy/$short.sock" : '';
+    if ($sock !== '') @unlink($sock);
     $args = ['python3', __DIR__ . '/egress-proxy.py', json_encode(crawl_self_ips())];
     if (defined('CRAWL_TEST_ALLOW')) $args[] = json_encode(array_values((array)constant('CRAWL_TEST_ALLOW')));
-    $proxy = proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', "$root/.home/proxy.log", 'a']], $proxyPipes);
+    $proxy = proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', "$root/.home/proxy.log", 'a']], $proxyPipes, null, ['SNAPPER_PROXY_UNIX' => $sock] + getenv());
     $port = is_resource($proxy) ? (int)trim((string)fgets($proxyPipes[1])) : 0;
     if ($port > 0) {
         clog("modalità JavaScript: proxy filtrante sulla porta $port");
-        $render = function (string $url) use ($chrome, $port, $root, $o): ?string {
-            $cmd = ['timeout', '90', $chrome, '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
-                '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
-                '--disable-default-apps', '--metrics-recording-only', '--virtual-time-budget=' . $o['js_wait'],
-                '--user-agent=' . CRAWL_UA, "--user-data-dir=$root/.home/chromium",
-                "--proxy-server=http://127.0.0.1:$port", '--proxy-bypass-list=<-loopback>',
-                '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-quic', '--dns-prefetch-disable',
-                '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-                '--disable-features=DnsOverHttps,Translate,OptimizationHints,MediaRouter', '--dump-dom', $url];
-            $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pp);
-            if (!is_resource($p)) return null;
-            $out = stream_get_contents($pp[1]);
-            fclose($pp[1]);
-            proc_close($p);
+        $render = function (string $url) use ($port, $sock, $root, $o): ?string {
+            // una cartella per volta: capture.py scrive dom.html e nient'altro
+            $tmp = "$root/.home/resa";
+            @mkdir($tmp, 0700, true);
+            @unlink("$tmp/dom.html");
+            $cmd = ['timeout', '150', 'python3', __DIR__ . '/capture.py', 'run', $tmp, $url, '--dom-only',
+                '--settle', (string)$o['js_wait'], '--proxy-port', (string)$port];
+            if ($sock !== '') array_push($cmd, '--proxy-socket', $sock, '--service', '/run/snapper-browser.sock');
+            $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', "$root/.home/browser.log", 'a']], $pp);
+            if (!is_resource($p) || proc_close($p) !== 0) return null;
+            $out = @file_get_contents("$tmp/dom.html");
             return (is_string($out) && stripos($out, '<html') !== false) ? $out : null;
         };
     } else {
@@ -444,7 +444,7 @@ try {
             // solo i blocchi di sicurezza: non il canale push di Chromium (porta 5228)
             // né i nomi che il DNS di casa non risolve (filtri pubblicitari)
             if (preg_match('/^BLOCCATA (\S+) (.+)$/', $l, $m) && count($out['blocked']) < 300
-                && !str_ends_with($m[1], ':5228') && !str_contains($m[2], 'nome non risolvibile')) {
+                && !str_ends_with($m[1], ':5228') && !str_contains($m[2], 'nome non risolvibile') && $m[2] !== 'servizio del browser') {
                 $out['blocked'][] = [$m[1], 'JavaScript della pagina: ' . $m[2], $m[1]];
             }
         }

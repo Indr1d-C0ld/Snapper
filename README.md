@@ -16,14 +16,23 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 
 ## Caratteristiche
 
-- **Cattura multi-formato**: mirror `wget` con link riscritti, HTML in un solo
-  file (`monolith` se presente, altrimenti `chromium --dump-dom`), PNG a piena
-  pagina e PDF via Chromium headless, dump testo `w3m`, bundle `.zip`.
+- **Cattura in una sola sessione**: Chromium apre la pagina viva una volta e da lì
+  nascono PNG a pagina intera, PDF, testo, DOM dopo il JavaScript, miniatura e
+  **WARC** con le risposte ricevute, tutti coerenti fra loro. In più: mirror `wget`
+  con link riscritti, HTML in un solo file (`monolith`), bundle `.zip`.
+- **Banner dei cookie**: si preme solo un pulsante di rifiuto; se manca, il riquadro
+  viene nascosto. Snapper non accetta mai. L'intervento è scritto in `capture.json`;
+  i muri «accetta o abbonati» restano come sono e vengono segnalati.
+- **Documenti PDF**: si conserva l'originale intatto, con testo e anteprima
+  (`poppler-utils`).
+- **Giudizio di qualità**: errori dell'applicazione, controlli anti-bot e pagine
+  vuote sono «Da rivedere» e non ricevono la marca temporale.
 - **Metadati HTTP**: stato finale, URL dopo i redirect, `content-type`.
 - **Ricerca full-text** FTS5 (operatori `AND`/`OR`/`NOT`, frasi, prefissi) su
   titolo, URL e corpo del testo; OCR di fallback (`tesseract`) per le pagine
   senza testo estraibile.
-- **Integrità**: `SHA256SUMS` di tutti gli artefatti e, se `ots` è installato,
+- **Integrità**: `SHA256SUMS` di tutti i file della prova (copia statica e WARC
+  compresi; esclusi solo la scheda `index.*`, il manifesto e lo ZIP) e, se `ots` è installato,
   marca temporale OpenTimestamps sul manifesto. Per verificare un bundle:
   estrarlo e controllarne i file contro il `SHA256SUMS` che contiene — è quel
   manifesto a portare la marca (includervi l'impronta del bundle, che a sua
@@ -54,8 +63,12 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   distribuito, e un blocco globale permetterebbe a un terzo di chiudere fuori
   l'utente legittimo); tentativi registrati in un log dedicato.
 - **CSRF** su tutte le azioni POST, **login compreso**.
-- Il browser di cattura gira senza telemetria né aggiornamento componenti:
-  nessuna connessione in uscita oltre al sito che stai archiviando.
+- **Browser isolato**: Chromium gira con la sua sandbox e, se installi
+  `deploy/install-browser.sh`, in un servizio systemd con utente effimero, senza
+  rete propria e senza accesso a dati, segreti e codice: l'unica uscita è il proxy
+  filtrante. Le pagine si aprono solo da http/https, mai da `file://`.
+- Gli aggiornamenti che Chromium tenta da sé sono bloccati dal proxy; gli indirizzi
+  contattati davvero sono in `connessioni.txt`, dentro la prova.
 - **Anti-SSRF**: gli URL da archiviare vengono risolti e rifiutati se puntano a
   indirizzi loopback / privati / link-local; ricontrollo dopo i redirect, sia
   lato PHP sia nel worker.
@@ -77,8 +90,10 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `app/login.php` `logout.php` | autenticazione (bcrypt + TOTP opzionale + throttling) |
 | `app/lib.php` | anti-SSRF, TOTP, throttling, coda, helper di presentazione, layout/tema |
 | `app/config.sample.php` | modello di configurazione (copia in `config.php`) |
-| `app/worker.sh` | worker di cattura (mirror, screenshot, PDF, testo, diff, hash, ZIP) |
-| `app/fullshot.py` | screenshot a pagina intera: pilota Chromium sul protocollo DevTools via pipe (solo CLI, chiamato da `worker.sh`) |
+| `app/worker.sh` | worker di cattura: coordina browser, copie, diff, qualità, hash, ZIP |
+| `app/capture.py` | cattura in una sessione di Chromium (protocollo DevTools via pipe): PNG, PDF, testo, DOM, WARC, dati di acquisizione |
+| `deploy/install-browser.sh` | installa e collauda il browser isolato (`snapper-browser.socket`, `snapper-browser@.service`) |
+| `tests/` | test automatici, eseguiti anche da GitHub Actions |
 | `app/worker-db.php` | scritture DB del worker via prepared statement |
 | `app/drain.php` | avvio dei lavori in coda entro `MAX_CONCURRENCY` (`flock`) |
 | `app/migrate.php` | migrazione idempotente dello schema |
@@ -97,7 +112,7 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `app/sites.php` | Siti interi: modulo con profili e filtri, stima, avanzamento, dettaglio con ricerca |
 | `app/crawllib.php` | Siti interi: barriera anti-SSRF, ambito, filtri, trappole, riscrittura, WARC (solo include) |
 | `app/crawl-worker.php` | Siti interi: stima e cattura in background (solo CLI) |
-| `app/egress-proxy.py` | Siti interi: proxy filtrante per Chromium nella modalità JavaScript (solo CLI) |
+| `app/egress-proxy.py` | proxy filtrante di tutte le catture, anche su socket Unix per il browser isolato (solo CLI) |
 | `app/replay.php` | Visore WARC: ogni risposta così come è arrivata, in un riquadro isolato |
 | `app/wiki-watch.php`, `app/site-watch.php` | Sorveglianza di voci e siti, chiamati da `cron-snapper.sh` (solo CLI) |
 | `bot/snapper_bot.py` | bot Telegram dedicato (solo libreria standard Python) |
@@ -119,7 +134,8 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   `capture_ms`, `pinned`, `note`, `tags`, `parent_short` (catena di versioni),
   `ots_status`, `diff_pct`, `done_at` (conclusione della cattura: cursore
   degli eventi), `source` (`web`, `watch`, `api:<nome token>`), `kind`
-  (`page` o `wiki`).
+  (`page`, `wiki`, `site`), `started_at` (avvio effettivo), `quality` (`ok`, `http`,
+  `bloccata`, `errore`, `vuota`, `parziale`).
 - `snapshots_fts` — indice FTS5 (`title`, `url`, `body`).
 - `watches` — URL osservati: `url`, `title`, `every_hours`, `last_run`,
   `last_short`, `enabled`.
@@ -170,6 +186,9 @@ sudo a2enmod headers && sudo a2enconf snapper-archives && sudo systemctl reload 
 
 # 5. Permessi
 sudo bash /var/www/html/snapper/snapper-perms.sh --fix
+
+# 5b. Browser isolato (consigliato; si toglie con --remove)
+sudo bash deploy/install-browser.sh
 
 # 6. Rotazione dei log (worker.log raccoglie tutto lo stderr di Chromium:
 #    senza rotazione cresce senza limite)
@@ -387,7 +406,8 @@ sudo -u www-data php /var/www/html/snapper/api-token.php revoke telegram-bot
 
 | Strumento | A cosa serve | Se manca |
 |---|---|---|
-| `monolith` | HTML self-contained fedele (vedi sotto) | ripiego su `chromium --dump-dom` |
+| `monolith` | HTML self-contained fedele (vedi sotto) | ripiego sul DOM dopo il JavaScript |
+| `poppler-utils` | testo e anteprima dei PDF archiviati | PDF conservato, ma non ricercabile |
 | `tesseract` | OCR di fallback per pagine senza testo | nessun testo per quelle pagine |
 | ImageMagick (`compare`,`convert`,`identify`) | diff visivo tra versioni | nessun `diff.png` / `diff_pct` |
 | `ots` (opentimestamps-client) | marca temporale sui `SHA256SUMS` | solo hash, niente timestamp |
@@ -423,6 +443,15 @@ di proposito (i calendar server sono infrastruttura pubblica gratuita):
 ```
 
 In alternativa, a mano: `sudo -u www-data ots upgrade <short>/SHA256SUMS.ots`.
+
+## Test
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Un sito locale fa da bersaglio, senza rete esterna: cattura, WARC, pagine ostili,
+cookie, qualità, servizio isolato e `worker.sh` dall'inizio alla fine.
 
 ## Licenza
 

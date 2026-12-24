@@ -111,6 +111,7 @@ function snapshot_view(array $r): array
         'parent_short' => $r['parent_short'] ?? null,
         'source'       => $r['source'] ?? null,
         'kind'         => $r['kind'] ?? 'page',
+        'quality'      => $r['quality'] ?? null,
         'summary'      => !empty($r['summary']) ? json_decode((string)$r['summary'], true) : null,
         'capture_ms'   => isset($r['capture_ms']) ? (int)$r['capture_ms'] : null,
         'created_at'   => $r['ts'] ?? null,

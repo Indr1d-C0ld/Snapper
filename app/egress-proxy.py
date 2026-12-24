@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Snapper - proxy filtrante per Chromium (modalità JavaScript del crawler).
+"""Snapper - proxy filtrante: tutto il traffico delle catture passa da qui.
 
 Chromium esegue il JavaScript delle pagine e fa le sue richieste da solo:
 la barriera del crawler (crawllib.php) non lo vede. Così ogni connessione di
@@ -16,12 +16,16 @@ Chromium va avviato con --proxy-server verso questo proxy, con
 Uso:  egress-proxy.py '<json: IP del server>' ['<json: host:porta ammessi, solo collaudo>']
 Scrive sulla prima riga di stdout la porta su cui ascolta (solo 127.0.0.1);
 le connessioni rifiutate vanno su stderr come "BLOCCATA host:porta motivo".
+le connessioni riuscite come "CONNESSA host:porta ip".
+Con SNAPPER_PROXY_UNIX=<percorso> ascolta anche su quel socket Unix: è l'unica
+uscita del browser quando gira nel servizio isolato (snapper-browser@.service).
 Termina quando si chiude il suo stdin (cioè quando termina chi l'ha avviato).
 """
 
 import asyncio
 import ipaddress
 import json
+import os
 import socket
 import sys
 
@@ -35,6 +39,10 @@ SELF = set(json.loads(sys.argv[1]) if len(sys.argv) > 1 else [])
 # solo collaudo: elenco esplicito di "host:porta" locali ammessi (la produzione non lo passa mai)
 TEST_ALLOW = set(json.loads(sys.argv[2]) if len(sys.argv) > 2 else [])
 HEAD_MAX = 64 * 1024
+# aggiornamenti e servizi che Chromium contatta da sé anche con --disable-*:
+# non fanno parte di nessuna pagina
+BROWSER_HOSTS = {"clients2.google.com", "update.googleapis.com", "edgedl.me.gvt1.com",
+                 "optimizationguide-pa.googleapis.com", "redirector.gvt1.com"}
 
 
 def ip_ok(ip: str) -> bool:
@@ -56,6 +64,8 @@ async def verify(host: str, port: int):
     h = host.strip("[]")
     if f"{h}:{port}" in TEST_ALLOW:
         return h, None
+    if h.lower().rstrip(".") in BROWSER_HOSTS:
+        return None, "servizio del browser"
     if port not in PORTS:
         return None, f"porta {port} non ammessa"
     try:
@@ -134,6 +144,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
             await writer.drain()
             writer.close()
             return
+        print(f"CONNESSA {target} {ip}", file=sys.stderr, flush=True)
         writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await writer.drain()
         await asyncio.gather(pipe(reader, uw), pipe(ur, writer))
@@ -170,6 +181,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         await writer.drain()
         writer.close()
         return
+    print(f"CONNESSA {host}:{port} {ip}", file=sys.stderr, flush=True)
     uw.write(out.encode("latin-1"))
     await uw.drain()
     await asyncio.gather(pipe(reader, uw), pipe(ur, writer))
@@ -178,6 +190,12 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
 async def main():
     server = await asyncio.start_server(handle, "127.0.0.1", 0, limit=HEAD_MAX * 2)
     port = server.sockets[0].getsockname()[1]
+    unix = os.environ.get("SNAPPER_PROXY_UNIX")
+    if unix:
+        # accessibile al servizio del browser, che ha un utente effimero: chi lo
+        # usa ottiene comunque solo indirizzi pubblici
+        await asyncio.start_unix_server(handle, unix, limit=HEAD_MAX * 2)
+        os.chmod(unix, 0o666)
     print(port, flush=True)
     loop = asyncio.get_running_loop()
     stop = loop.create_future()
@@ -185,6 +203,11 @@ async def main():
     loop.add_reader(sys.stdin.fileno(), lambda: stop.done() or (not sys.stdin.buffer.read1(1) and stop.set_result(True)))
     async with server:
         await stop
+    if unix:
+        try:
+            os.unlink(unix)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

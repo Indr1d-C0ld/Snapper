@@ -218,7 +218,7 @@ $slice = array_slice($rows, ($pg - 1) * $per, $per, true);
     <h2 class="wk-title"><?= count($idx) ?> risposte archiviate</h2>
     <span class="hint">Ogni risposta così come il server l'ha inviata, con le sue impronte. La copia navigabile è a parte, con i collegamenti riscritti.</span>
   </div>
-  <div class="wk-actions"><a class="wk-btn ghost" href="sites.php?site=<?= h(rawurlencode($short)) ?>">Dettaglio del sito</a></div>
+  <div class="wk-actions"><?php if (is_file("$root/pagine.json")): ?><a class="wk-btn ghost" href="sites.php?site=<?= h(rawurlencode($short)) ?>">Dettaglio del sito</a><?php else: ?><a class="wk-btn ghost" href="/archives/<?= h(rawurlencode($short)) ?>/">Scheda della prova</a><?php endif; ?></div>
 </div>
 <form method="get" action="replay.php" class="wk-filters">
   <input type="hidden" name="short" value="<?= h($short) ?>">

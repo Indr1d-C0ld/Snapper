@@ -117,7 +117,7 @@ layout_masthead('sheet');
     <?php if ($q !== ''): ?> · filtro: <b><?= h($q) ?></b><?php endif; ?>
     <?php if ($pages > 1): ?> · pag. <?= $page ?>/<?= $pages ?><?php endif; ?>
   </span>
-  <input id="flt" class="grow" placeholder="filtro rapido nella pagina">
+  <input id="flt" type="text" class="grow" placeholder="filtro rapido nella pagina">
   <div class="viewtoggle">
     <a class="<?= $view === 'sheet' ? 'on' : '' ?>"  href="<?= h($mkurl(['view' => 'sheet', 'page' => 1])) ?>">Provino</a>
     <a class="<?= $view === 'ledger' ? 'on' : '' ?>" href="<?= h($mkurl(['view' => 'ledger', 'page' => 1])) ?>">Registro</a>
@@ -140,6 +140,8 @@ layout_masthead('sheet');
       $isWiki = in_array($r['kind'] ?? 'page', ['wiki', 'wikiexport'], true);
       $isSite = ($r['kind'] ?? 'page') === 'site';
       $hasShot = $st === 'ready' && !$isWiki && !$isSite;
+      $thumb = $hasShot && is_file(DATA_DIR . "/$short/thumb.webp") ? 'thumb.webp' : 'shot.png';
+      $hasWarc = $hasShot && is_file(DATA_DIR . "/$short/warc/$short.warc.gz");
   ?>
     <figure class="frame <?= $pinned ? 'pinned' : '' ?>" data-text="<?= h($dom . ' ' . ($r['title'] ?? '') . ' ' . $r['url']) ?>">
       <span class="no">#<?= str_pad((string)$n, 3, '0', STR_PAD_LEFT) ?></span>
@@ -157,11 +159,11 @@ layout_masthead('sheet');
 
       <a class="thumb <?= $hasShot ? '' : 'empty' ?>" href="<?= $base ?>/" target="_blank" rel="noopener noreferrer">
         <?php if ($hasShot): ?>
-          <img loading="lazy" src="<?= $base ?>/shot.png" alt="Anteprima di <?= h($dom) ?>">
+          <img loading="lazy" src="<?= $base ?>/<?= $thumb ?>" alt="Anteprima di <?= h($dom) ?>">
         <?php else: ?>
           <span><?= $st === 'error' ? 'velato' : ($isWiki && $st === 'ready' ? 'Wikipedia' : ($isSite && $st === 'ready' ? 'Sito intero' : 'in sviluppo')) ?></span>
         <?php endif; ?>
-        <span class="st"><?= status_stamp($st) ?></span>
+        <span class="st"><?= status_stamp($st, $r['quality'] ?? null) ?></span>
       </a>
 
       <figcaption>
@@ -196,6 +198,7 @@ layout_masthead('sheet');
         <a href="<?= $base ?>/page.pdf" target="_blank" rel="noopener">PDF</a>
         <a href="<?= $base ?>/text.txt" target="_blank" rel="noopener">TXT</a>
         <a href="<?= $base ?>/bundle.zip" target="_blank" rel="noopener">ZIP</a>
+        <?php if ($hasWarc): ?><a href="replay.php?short=<?= h(rawurlencode($short)) ?>">WARC</a><?php endif; ?>
         <span class="spring"></span>
         <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
@@ -237,7 +240,7 @@ layout_masthead('sheet');
           <?php elseif ($st === 'ready' && $isWiki): ?>
             <a href="<?= $base ?>/" target="_blank" rel="noopener">Wikipedia</a>
           <?php elseif ($st === 'ready'): ?>
-            <a href="<?= $base ?>/" target="_blank" rel="noopener"><img loading="lazy" src="<?= $base ?>/shot.png" alt=""></a>
+            <a href="<?= $base ?>/" target="_blank" rel="noopener"><img loading="lazy" src="<?= $base ?>/<?= is_file(DATA_DIR . "/$short/thumb.webp") ? 'thumb.webp' : 'shot.png' ?>" alt=""></a>
           <?php else: ?>—<?php endif; ?>
         </td>
         <td class="nowrap"><?= h(ts_local($r['ts'] ?? null)) ?></td>
@@ -248,7 +251,7 @@ layout_masthead('sheet');
         <td><?= h($r['title'] ?? '') ?></td>
         <td class="nowrap col-sec"><?= h(human_size((int)($r['size_bytes'] ?? 0))) ?></td>
         <td class="nowrap col-sec"><?= h((string)($r['http_status'] ?? '')) ?></td>
-        <td class="nowrap"><?= status_stamp($st) ?>
+        <td class="nowrap"><?= status_stamp($st, $r['quality'] ?? null) ?>
           <?php if (!empty($r['status_msg'])): ?><br><span class="u" style="color:var(--fog)"><?= h($r['status_msg']) ?></span><?php endif; ?>
         </td>
         <td class="dl">

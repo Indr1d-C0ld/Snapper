@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-24 — Cattura affidabile e browser isolato
+
+**Dopo l'aggiornamento**: `migrate.php` va eseguito *prima* di copiare gli altri file
+(colonne `started_at` e `quality`), poi `sudo bash deploy/install-browser.sh`.
+
+### Sicurezza
+
+- **Una pagina archiviata poteva mostrare file del server nello screenshot.** Il
+  rendering partiva da una copia `file://`, dove un `<iframe src="file:///…">`
+  funziona. Ora si apre solo la pagina viva, via http/https.
+- **Chromium girava con `--no-sandbox` come `www-data`.** Ora ha la sua sandbox e, con
+  `deploy/install-browser.sh`, un servizio senza rete, dati e segreti. Vale anche per
+  la modalità JavaScript dei siti interi.
+- Bloccate nel proxy le connessioni di servizio di Chromium verso Google.
+
+### Correzioni
+
+- **Catture sbagliate segnate come riuscite**: i siti che si rompono da `file://`
+  (es. BBC) venivano archiviati, e marcati, come «Application error».
+- **PDF**: testo binario nell'indice e `page.pdf` vuoto. Ora si conserva l'originale.
+- **`SHA256SUMS`** copriva 5-6 file; ora tutti, copia statica compresa.
+- **Recupero dei worker**: i 30 minuti si contano dall'avvio, non dalla richiesta.
+- La copia statica apre la pagina richiesta, non il primo HTML trovato su disco.
+- Interfaccia: il pulsante di selezione non copre più il fotogramma; stile del filtro.
+
+### Novità
+
+- `app/capture.py` (sostituisce `fullshot.py`): una sessione per tutti gli artefatti,
+  WARC della pagina (nel visore WARC), `capture.json`, `connessioni.txt`, miniature.
+- Rifiuto automatico dei cookie, giudizio di qualità con «Da rivedere».
+- Test automatici e GitHub Actions.
+
 ## 2026-10-20 — Correzioni emerse da un ripristino completo
 
 Un ripristino da zero su un server nuovo (Debian 13, Apache 2.4, PHP 8.4,

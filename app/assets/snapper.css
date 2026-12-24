@@ -186,6 +186,8 @@ button.danger:hover{background:#2a1c19}
 /* pin / "selezione" col cerchio grease-pencil */
 .pin{position:absolute;top:-9px;right:-9px;z-index:3;width:30px;height:30px;
   border:0;background:transparent;cursor:pointer;padding:0;line-height:0}
+.pin button{width:100%;height:100%;margin:0;padding:0;border:0;background:transparent;line-height:0}
+.pin button:hover{background:transparent}
 .pin svg{width:30px;height:30px;display:block}
 .pin .ring{stroke:var(--safelight);stroke-width:3;fill:none;opacity:0;transform-origin:center;transform:rotate(-8deg)}
 .frame.pinned .pin .ring{opacity:.95}

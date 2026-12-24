@@ -1,0 +1,20 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils shellcheck procps
+      - uses: actions/checkout@v4
+      - name: Sintassi
+        run: |
+          for f in app/*.php tests/*.php; do php -l "$f"; done
+          python3 -m compileall -q app bot tests
+          shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/install-browser.sh
+      - name: Test
+        # nel container (root, senza user namespace) la sandbox di Chromium non parte
+        env: { SNAPPER_NO_SANDBOX: "1" }
+        run: python3 -m unittest discover -s tests -v

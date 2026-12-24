@@ -127,7 +127,7 @@ function spawn_worker_locked(string $short, string $url): bool
     }
     // La transizione pending->running è anche la guardia contro un doppio avvio
     // dello stesso short: se un altro processo ci ha preceduto, rowCount è 0.
-    $upd = $pdo->prepare("UPDATE snapshots SET status='running' WHERE short=? AND status='pending'");
+    $upd = $pdo->prepare("UPDATE snapshots SET status='running', started_at=CURRENT_TIMESTAMP WHERE short=? AND status='pending'");
     $upd->execute([$short]);
     if ($upd->rowCount() === 0) {
         return false;
@@ -321,8 +321,11 @@ function ts_local(?string $ts): string
     }
 }
 
-function status_stamp(string $status): string
+function status_stamp(string $status, ?string $quality = null): string
 {
+    if ($status === 'ready' && in_array($quality, ['bloccata', 'errore', 'vuota', 'parziale'], true)) {
+        return '<span class="stamp err">Da rivedere</span>';
+    }
     return match ($status) {
         'ready'   => '<span class="stamp dev">Sviluppato</span>',
         'running' => '<span class="stamp run">In sviluppo</span>',

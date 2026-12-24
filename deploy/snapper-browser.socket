@@ -1,0 +1,14 @@
+# /etc/systemd/system/snapper-browser.socket - installato da deploy/install-browser.sh
+[Unit]
+Description=Snapper - browser di cattura isolato (socket)
+
+[Socket]
+ListenStream=/run/snapper-browser.sock
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

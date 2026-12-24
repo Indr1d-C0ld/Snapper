@@ -1,0 +1,47 @@
+# /etc/systemd/system/snapper-browser@.service - installato da deploy/install-browser.sh
+#
+# Un processo per cattura, con utente effimero. Chromium apre pagine scelte da
+# altri: se una lo compromettesse, qui non troverebbe ne' dati, ne' segreti, ne'
+# rete. L'unica uscita e' il socket del proxy filtrante in /run/snapper-proxy.
+[Unit]
+Description=Snapper - browser di cattura isolato
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /var/www/html/snapper/capture.py serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=250
+
+DynamicUser=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+# del codice di Snapper si vede solo questo file; dei dati, nulla
+TemporaryFileSystem=/var/www:ro
+BindReadOnlyPaths=/var/www/html/snapper/capture.py
+InaccessiblePaths=-/srv -/media -/mnt -/etc/snapper -/etc/balthasar -/var/backups -/var/log
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @module @reboot @swap @raw-io @cpu-emulation @obsolete
+UMask=0077
+# Volutamente assenti: RestrictNamespaces (la sandbox di Chromium usa i
+# namespace) e MemoryDenyWriteExecute (il JavaScript e' compilato al volo).
+MemoryMax=3G
+TasksMax=600
+CPUWeight=50

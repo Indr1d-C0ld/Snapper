@@ -153,7 +153,7 @@ layout_masthead('watch');
 <div class="toolbar">
   <span class="count"><?= $total ?> watch · <?= $activeTotal ?> attivi<?php
     if ($pages > 1): ?> · pag. <?= $page ?>/<?= $pages ?><?php endif; ?></span>
-  <input id="flt" class="grow" placeholder="filtro rapido (in questa pagina)">
+  <input id="flt" type="text" class="grow" placeholder="filtro rapido (in questa pagina)">
 </div>
 
 <?php if (!$rows): ?>
