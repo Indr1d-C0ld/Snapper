@@ -24,6 +24,14 @@ const SESSION_ABS     = 43200;      // 12 h di durata massima
 // proxy filtrante egress-proxy.py: niente rete di casa, loopback o IP del server,
 // nemmeno via redirect o JavaScript. false = comportamento precedente.
 const WORKER_PROXY    = true;
+
+// Valore di prova (facoltativi: senza queste righe valgono i valori indicati).
+// Indirizzo pubblico per i collegamenti nel verbale; se manca si ricava da Apache.
+// const PUBLIC_URL = 'https://example.org';
+// Autorita' di marcatura RFC 3161, in ordine di preferenza: ricevono solo
+// un'impronta. Con [] la marca non si chiede.
+// const TSA_URLS   = ['http://timestamp.digicert.com', 'http://timestamp.sectigo.com'];
+// const TSA_CAFILE = '/etc/ssl/certs/ca-certificates.crt';
 // Il browser gira nel servizio isolato snapper-browser, se installato
 // (deploy/install-browser.sh); altrimenti come utente web, ma con la sandbox di Chromium.
 

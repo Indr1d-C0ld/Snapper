@@ -40,7 +40,10 @@ mkdir -p "$CACHE"
 LIST="$("$PHP" -r '
 require "'"$APPDIR"'/config.php";
 foreach (db()->query("SELECT short FROM snapshots WHERE ots_status=\"stamped\"")->fetchAll() as $r) {
-  echo $r["short"], "\n";
+  echo $r["short"], " SHA256SUMS\n";
+}
+foreach (db()->query("SELECT short FROM snapshots WHERE sealed_ots=\"stamped\"")->fetchAll() as $r) {
+  echo $r["short"], " SIGILLO.sha256\n";
 }
 ')"
 
@@ -49,11 +52,11 @@ if [ -z "$LIST" ]; then
   exit 0
 fi
 
-while IFS= read -r SHORT; do
+while read -r SHORT NAME; do
   [ -z "$SHORT" ] && continue
-  F="$DATA/$SHORT/SHA256SUMS.ots"
+  F="$DATA/$SHORT/$NAME.ots"
   if [ ! -s "$F" ]; then
-    log "$SHORT: SHA256SUMS.ots assente, salto"
+    log "$SHORT: $NAME.ots assente, salto"
     continue
   fi
 
@@ -67,14 +70,17 @@ while IFS= read -r SHORT; do
   if "$OTS" --cache "$CACHE" info "$F" 2>/dev/null | grep -q BitcoinBlockHeaderAttestation; then
     "$PHP" -r '
       require "'"$APPDIR"'/config.php";
-      db()->prepare("UPDATE snapshots SET ots_status=\"complete\" WHERE short=?")->execute([$argv[1]]);
-    ' "$SHORT"
+      $col = $argv[2] === "SIGILLO.sha256" ? "sealed_ots" : "ots_status";
+      db()->prepare("UPDATE snapshots SET $col=\"complete\" WHERE short=?")->execute([$argv[1]]);
+    ' "$SHORT" "$NAME"
     # rispecchia lo stato anche nella pagina statica della singola prova
     IDX="$DATA/$SHORT/index.html"
-    if [ -f "$IDX" ] && grep -q 'OpenTimestamps: stamped' "$IDX"; then
+    if [ "$NAME" = SHA256SUMS ] && [ -f "$IDX" ] && grep -q 'OpenTimestamps: stamped' "$IDX"; then
       sed -i 's/OpenTimestamps: stamped/OpenTimestamps: completata (ancorata a Bitcoin, verificabile senza calendar server)/' "$IDX"
     fi
-    log "$SHORT: completata"
+    # il verbale riporta lo stato della marca: va rifatto
+    "$PHP" "$APPDIR/prova.php" verbale "$SHORT" >/dev/null || log "$SHORT: verbale non rigenerato"
+    log "$SHORT: completata ($NAME)"
   else
     log "$SHORT: ancora in sospeso"
   fi

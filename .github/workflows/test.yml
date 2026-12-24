@@ -10,7 +10,7 @@ jobs:
       # serve ai user namespace della sandbox di Chromium; la macchina è usa e getta
       options: --privileged
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils shellcheck procps
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils openssl qrencode fonts-liberation shellcheck procps
       - uses: actions/checkout@v5
       - name: Sintassi
         run: |
@@ -26,8 +26,12 @@ jobs:
           runuser -u prova -- env HOME=/home/prova python3 -m unittest discover -s tests -v
 
   aggiornamento:
-    # installazione vera (systemd, Apache, root) della versione di ottobre, poi
+    # installazione vera (systemd, Apache, root) di una versione precedente, poi
     # aggiornamento, guasto simulato e ritorno indietro
+    strategy:
+      fail-fast: false
+      matrix:
+        prima: ['4665eeb', 'ca92ac0']      # senza e con il browser isolato
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -37,10 +41,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker build -t snapper-prova - <<'FINE'
           FROM debian:trixie
-          RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo git ca-certificates apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip chromium python3 curl wget w3m zip poppler-utils imagemagick sqlite3 procps
+          RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo git ca-certificates apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip chromium python3 curl wget w3m zip poppler-utils openssl qrencode fonts-liberation imagemagick sqlite3 procps
           CMD ["/sbin/init"]
           FINE
           docker run -d --name prova --privileged --cgroupns=private --tmpfs /run -v "$PWD:/repo:ro" snapper-prova
           sleep 8
       - name: Aggiornamento e ritorno indietro
-        run: docker exec prova bash /repo/tests/prova-aggiornamento.sh
+        run: docker exec prova bash /repo/tests/prova-aggiornamento.sh ${{ matrix.prima }}

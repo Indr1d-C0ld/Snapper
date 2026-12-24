@@ -55,6 +55,13 @@ $want = [
     'started_at'   => 'DATETIME',
     // giudizio sulla cattura: ok, http, bloccata, errore, vuota, parziale
     'quality'      => 'TEXT',
+    // valore di prova: impronta del manifesto, ora della marca RFC 3161, codice
+    // della pagina pubblica di verifica, sigillo tardivo e stato della sua marca
+    'manifest_sha' => 'TEXT',
+    'rfc3161_at'   => 'DATETIME',
+    'verify_code'  => 'TEXT',
+    'sealed_at'    => 'DATETIME',
+    'sealed_ots'   => 'TEXT',
 ];
 foreach ($want as $name => $type) {
     if (!in_array($name, $have, true)) {
@@ -66,6 +73,7 @@ foreach ($want as $name => $type) {
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_status ON snapshots(status)");
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_parent ON snapshots(parent_short)");
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pinned ON snapshots(pinned)");
+$pdo->exec("CREATE INDEX IF NOT EXISTS idx_verify ON snapshots(verify_code)");
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_done ON snapshots(done_at)");
 
 /* Token dell'API: si salva solo l'impronta SHA-256, mai il token. Un token è

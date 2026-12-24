@@ -72,7 +72,13 @@ ripristina(){ # cartella di backup
   tar -xzf "$b/app.tar.gz" -C "$t" || return 1
   while IFS= read -r f; do posa "$t/snapper/$f" "$APP/$f" || return 1; done < <(elenco "$t/snapper")
   while IFS= read -r f; do togli "$f"; done < "$b/file-aggiunti.txt"
-  bash "$b/install-browser.sh" --remove >/dev/null
+  if [ -d "$b/unita" ]; then                             # il browser isolato c'era gia'
+    install -m 644 "$b"/unita/* /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl restart snapper-browser.socket
+  else
+    bash "$b/install-browser.sh" --remove >/dev/null
+  fi
 }
 if [ "$MODE" = "--torna-indietro" ]; then
   B="${2:-$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n1)}"
@@ -82,7 +88,7 @@ if [ "$MODE" = "--torna-indietro" ]; then
   ripristina "$B" || basta "ripristino incompleto: il codice e' in $B/app.tar.gz"
   sleep 3
   controlla_web || basta "codice ripristinato, ma l'interfaccia non risponde come previsto"
-  ok "codice di prima al suo posto, servizio del browser tolto"
+  ok "codice e servizio del browser com'erano prima"
   echo "   Il database resta quello attuale: le colonne nuove non disturbano il codice vecchio"
   echo "   e le catture fatte nel frattempo non vanno perse. La copia di prima e' $B/snapper.db.gz"
   exit 0
@@ -90,7 +96,7 @@ fi
 
 # ---- 1) controlli --------------------------------------------------------------
 dico "Controlli"
-for c in php python3 chromium curl wget zip sqlite3 runuser flock pgrep sha256sum pdftotext; do
+for c in php python3 chromium curl wget zip openssl sqlite3 runuser flock pgrep sha256sum pdftotext; do
   command -v "$c" >/dev/null || basta "manca il comando $c"
 done
 # si lavora su una copia di root: l'originale sta in una home
@@ -150,18 +156,20 @@ prova_cattura(){ # codice precedente browser-atteso
     tail -n 25 "$P/dati/worker.log" | sed 's/^/   | /'
     return 1
   fi
-  for f in shot.png page.pdf text.txt dom.html page.singlefile.html capture.json bundle.zip "warc/$s.warc.gz" site/index.html; do
+  for f in shot.png page.pdf text.txt dom.html page.singlefile.html capture.json bundle.zip verbale.pdf "warc/$s.warc.gz" site/index.html; do
     [ -s "$d/$f" ] || { echo "   manca $f"; return 1; }
   done
   ( cd "$d" && sha256sum -c --quiet SHA256SUMS ) || return 1
   if grep -q 'monolith fallito' "$P/dati/worker.log"; then nota "monolith non ha funzionato: usato il DOM"; fi
   IFS='|' read -r _ _ _ ots diff <<<"$r"
   if [ "$ots" != stamped ] || [ ! -s "$d/SHA256SUMS.ots" ]; then nota "marca OpenTimestamps non ottenuta (ots assente o calendari irraggiungibili)"; fi
+  if [ ! -s "$d/SHA256SUMS.tsr" ]; then nota "marca RFC 3161 non ottenuta (autorita' di marcatura irraggiungibili)"; fi
+  www env SNAPPER_DATA="$P/dati" php "$P/app/prova.php" controlla "$s" >/dev/null || { echo "   la prova non supera il controllo"; return 1; }
   if [ -n "$prev" ] && [ -z "$diff" ]; then nota "confronto visivo non calcolato (ImageMagick assente?)"; fi
   return 0
 }
 prova_cattura prova01 "" 'capture: browser' || basta "prova generale fallita: l'installazione non e' stata toccata"
-ok "cattura completa: immagine, PDF, testo, WARC, copia statica, manifesto, ZIP"
+ok "cattura completa: immagine, PDF, testo, WARC, copia statica, manifesto, verbale, ZIP"
 if [ "$MODE" = "--prova" ]; then
   dico "Prova riuscita, nulla e' cambiato. Per aggiornare: sudo bash $0"
   exit 0
@@ -178,6 +186,10 @@ sqlite3 "$DB" ".backup '$B/snapper.db'"
 gzip "$B/snapper.db"
 comm -13 <(elenco "$APP") <(elenco "$NEW") > "$B/file-aggiunti.txt"
 cp "$W/pkg/deploy/install-browser.sh" "$B/"
+if [ -f /etc/systemd/system/snapper-browser.socket ]; then
+  mkdir "$B/unita"
+  cp /etc/systemd/system/snapper-browser.socket /etc/systemd/system/snapper-browser@.service "$B/unita/"
+fi
 ok "codice e database in $B"
 
 # ---- 4) aggiornamento ----------------------------------------------------------
@@ -202,6 +214,8 @@ if [ -f "$PKG/VERSIONE-PRIMA.sha256" ]; then             # file che la versione 
 fi
 sleep 3                                                  # opcache rilegge i file ogni 2 s
 controlla_web
+web verifica.php 200
+web prova.php 403
 web capture.py 403 || nota "Apache serve i file .py: vedi deploy/apache-archives.conf.sample"
 [ "${SNAPPER_PROVA_GUASTO:-}" != 1 ]                     # solo per i test del ripristino
 ok "codice nuovo installato, interfaccia attiva"
@@ -221,5 +235,9 @@ trap - ERR INT TERM HUP
 if [ "$ISOLATO" = 1 ]; then dico "FATTO. Snapper e' aggiornato e il browser gira isolato."
 else dico "Snapper e' aggiornato, ma SENZA browser isolato."; fi
 echo "   Backup:            $B"
+SENZA="$(sqlite3 "$DB" "SELECT COUNT(*) FROM snapshots WHERE status='ready' AND sealed_at IS NULL AND manifest_sha IS NULL")"
+if [ "$SENZA" -gt 0 ]; then
+  echo "   Prove di prima:    $SENZA. Sigillo e verbale: sudo -u www-data php $APP/prova.php sigilla --tutte"
+fi
 echo "   Tornare indietro:  sudo bash $PKG/deploy/aggiorna.sh --torna-indietro"
 [ "$ISOLATO" = 1 ] || exit 3

@@ -82,6 +82,16 @@ switch ($op) {
         $pdo->prepare('DELETE FROM snapshots_fts WHERE short=?')->execute([$short]);
         $pdo->prepare('INSERT INTO snapshots_fts(short,title,url,body) VALUES(?,?,?,?)')
             ->execute([$short, $r['t'], $r['url'], $body]);
+
+        // marca RFC 3161, verbale e codice di verifica: la prova e' gia' valida
+        // e registrata, un guasto qui non la deve compromettere
+        try {
+            require_once __DIR__ . '/lib.php';
+            require_once __DIR__ . '/provalib.php';
+            pv_completa($short);
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'completamento della prova: ' . $e->getMessage() . "\n");
+        }
         break;
 
     case 'error':

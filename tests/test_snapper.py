@@ -7,6 +7,7 @@ Nessuna rete esterna: un server locale fa da sito, e il proxy lo ammette con il
 parametro riservato al collaudo. Servono Chromium, PHP, curl, wget, poppler.
 """
 import gzip
+import hashlib
 import http.server
 import importlib.util
 import json
@@ -20,6 +21,8 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
+import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 APP = REPO / "app"
@@ -99,6 +102,22 @@ class Sito(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     do_HEAD = do_GET
+
+    def do_POST(self):
+        """Autorità di marcatura RFC 3161 di prova."""
+        d = self.tsa
+        q = d / "q"
+        q.write_bytes(self.rfile.read(int(self.headers["Content-Length"])))
+        ok = d and subprocess.run(["openssl", "ts", "-reply", "-config", d / "tsa.cnf", "-queryfile", q, "-out", d / "r"],
+                                  capture_output=True).returncode == 0
+        b = (d / "r").read_bytes() if ok else b""
+        if self.path == "/tsa-falsa":       # marca valida, ma per un altro file
+            b = (d / "vecchia").read_bytes()
+        self.send_response(200 if ok else 500)
+        self.send_header("Content-Type", "application/timestamp-reply")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
 
     def log_message(self, *_):
         pass
@@ -234,6 +253,35 @@ class Cattura(Base):
         self.assertIn("servizio isolato", r.stderr)
         self.assertIn("ARTICOLO", (d / "text.txt").read_text())
 
+    def test_stampa(self):
+        """Il verbale si stampa nel servizio; con un servizio di prima, nel browser locale."""
+        import socket
+        vecchio = b'{"error":"\'proxy_socket\'"}\n'
+        for risposta, dove in ((None, "servizio isolato"), (vecchio, "browser locale")):
+            with self.subTest(dove):
+                path = tempfile.mktemp(dir=self.tmp)
+                s = socket.socket(socket.AF_UNIX)
+                s.bind(path)
+                s.listen()
+
+                def accetta():
+                    c, _ = s.accept()
+                    with c:
+                        if risposta:
+                            c.recv(65536)       # come il vecchio: legge poco e chiude
+                            c.sendall(risposta)
+                        else:
+                            subprocess.run([sys.executable, "-I", APP / "capture.py", "serve"], stdin=c, stdout=c)
+                threading.Thread(target=accetta, daemon=True).start()
+                d = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+                (d / "v.html").write_text("<p>VERBALE</p><!--" + "x" * 300000 + "-->")
+                r = subprocess.run([sys.executable, APP / "capture.py", "stampa", d, d / "v.html", "--service", path],
+                                   capture_output=True, text=True, timeout=120)
+                s.close()
+                self.assertIn(dove, r.stderr)
+                t = subprocess.run(["pdftotext", d / "page.pdf", "-"], capture_output=True, text=True).stdout
+                self.assertIn("VERBALE", t)
+
     def test_servizio_ostile(self):
         import socket
         for riga in (b'{"file":"../x","size":3}\nabc', b'{"file":"shot.png","size":9999999999}\n',
@@ -285,12 +333,147 @@ class Worker(Base):
             cfg = cfg[:i] + shim + "function db() { static $d; return $d ??= new ShimDb(); }\n" + cfg[j:]
         c.commit()
         c.close()
+        cls.crea_tsa()
+        cfg += f"""
+const TSA_URLS = ['{cls.url}/tsa-falsa', '{cls.url}/tsa'];
+const TSA_CAFILE = '{cls.tmp}/tsa/ca.pem';
+const PUBLIC_URL = 'https://snapper.example';
+"""
         (cls.app / "config.php").write_text(cfg)
         # ots finto: conta le marche, senza contattare i calendari
         cls.bin = cls.tmp / "bin"
         cls.bin.mkdir()
-        (cls.bin / "ots").write_text("#!/bin/sh\ncp SHA256SUMS SHA256SUMS.ots\n")
+        (cls.bin / "ots").write_text('#!/bin/sh\nfor a; do :; done\ncp "$a" "$a.ots"\n')
         (cls.bin / "ots").chmod(0o755)
+
+    @classmethod
+    def crea_tsa(cls):
+        d = cls.tmp / "tsa"
+        d.mkdir()
+        (d / "serial").write_text("01")
+        (d / "tsa.cnf").write_text(f"""[tsa]
+default_tsa = t
+[t]
+serial = {d}/serial
+signer_cert = {d}/tsa.pem
+certs = {d}/ca.pem
+signer_key = {d}/tsa.key
+signer_digest = sha256
+default_policy = 1.2.3.4.1
+digests = sha256
+ess_cert_id_alg = sha256
+[ext]
+extendedKeyUsage = critical,timeStamping
+""")
+        def o(*a):
+            subprocess.run(["openssl", *map(str, a)], check=True, capture_output=True)
+        o("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", d / "ca.key", "-out", d / "ca.pem", "-subj", "/CN=CA di prova", "-days", 2)
+        o("req", "-newkey", "rsa:2048", "-nodes", "-keyout", d / "tsa.key", "-out", d / "tsa.csr", "-subj", "/CN=Marcatura di prova")
+        o("x509", "-req", "-in", d / "tsa.csr", "-CA", d / "ca.pem", "-CAkey", d / "ca.key", "-set_serial", 2, "-days", 2,
+          "-extfile", d / "tsa.cnf", "-extensions", "ext", "-out", d / "tsa.pem")
+        (d / "altro").write_text("altro")
+        o("ts", "-query", "-data", d / "altro", "-sha256", "-cert", "-out", d / "vq")
+        o("ts", "-reply", "-config", d / "tsa.cnf", "-queryfile", d / "vq", "-out", d / "vecchia")
+        Sito.tsa = d
+
+    def php(self, *a, **env):
+        return subprocess.run(["php", *map(str, a)], capture_output=True, text=True, timeout=300,
+                              env={**os.environ, "SNAPPER_BROWSER": "/inesistente", "PATH": f"{self.bin}:{os.environ['PATH']}", **env})
+
+    def verifica(self, **q):
+        """verifica.php come la vede un visitatore, senza sessione."""
+        r = self.php("-r", "parse_str($argv[1], $_GET); require $argv[2];", urllib.parse.urlencode(q), self.app / "verifica.php")
+        self.assertEqual(r.stderr, "")
+        return r.stdout
+
+    def riga(self, short):
+        c = sqlite3.connect(self.db)
+        c.row_factory = sqlite3.Row
+        x = dict(c.execute("SELECT * FROM snapshots WHERE short=?", (short,)).fetchone())
+        c.close()
+        return x
+
+    def test_valore_di_prova(self):
+        d, r = self.lavora("valore1", "/articolo")
+        self.assertTrue(r["rfc3161_at"])
+        self.assertRegex(r["verify_code"], r"^[0-9a-f]{32}$")
+        self.assertEqual(r["manifest_sha"], hashlib.sha256((d / "SHA256SUMS").read_bytes()).hexdigest())
+        v = subprocess.run(["openssl", "ts", "-verify", "-data", d / "SHA256SUMS", "-in", d / "SHA256SUMS.tsr", "-CAfile",
+                            self.tmp / "tsa/ca.pem"], capture_output=True, text=True)
+        self.assertEqual(v.returncode, 0, v.stderr)         # la marca falsa è stata scartata
+        t = subprocess.run(["pdftotext", "-layout", d / "verbale.pdf", "-"], capture_output=True, text=True).stdout
+        for x in ("Titolo & prova", r["manifest_sha"], "Marcatura di prova", "OpenTimestamps", "openssl ts -verify", "eIDAS",
+                  "capture.json", "warc/valore1.warc.gz"):
+            self.assertIn(x, t)
+        self.assertIn(r["verify_code"], re.sub(r"\s", "", t))
+        self.assertEqual((d / "index.html").read_text().count("verbale.pdf"), 1)
+        if shutil.which("zip"):
+            with zipfile.ZipFile(d / "bundle.zip") as z:
+                self.assertIsNone(z.testzip())
+                self.assertLessEqual({"verbale.pdf", "SHA256SUMS.tsr", "SHA256SUMS"}, set(z.namelist()))
+                self.assertIn(b"verbale.pdf", z.read("index.html"))
+        # pagina pubblica: con il codice giusto, sbagliato, e file non previsti
+        cod = r["verify_code"]
+        self.assertIn(r["manifest_sha"], self.verifica(c=cod))
+        self.assertEqual(self.verifica(c=cod, f="SHA256SUMS"), (d / "SHA256SUMS").read_text())
+        for q in ({"c": "0" * 32}, {"c": "' OR 1=1 --"}, {}, {"c": "valore1"}):
+            self.assertNotIn("valore1", self.verifica(**q).replace('value="valore1"', ""))
+        for f in ("../snapper.db", "shot.png", "capture.json", "../../app/config.php"):
+            self.assertEqual(self.verifica(c=cod, f=f), "non trovato")
+        # controllo, manomissione, revoca del codice
+        self.assertIn("integra", self.php(self.app / "prova.php", "controlla", "valore1").stdout)
+        self.php(self.app / "prova.php", "codice", "valore1")
+        self.assertNotEqual(self.riga("valore1")["verify_code"], cod)
+        self.assertNotIn(r["manifest_sha"], self.verifica(c=cod))
+        with open(d / "text.txt", "a") as f:
+            f.write("!")
+        x = self.php(self.app / "prova.php", "controlla", "valore1")
+        self.assertEqual(x.returncode, 1)
+        self.assertIn("modificato text.txt", x.stdout)
+
+    def test_verbale_ostile(self):
+        """Titolo e indirizzo li scrivono altri: nel verbale e nella verifica restano testo."""
+        d, _ = self.lavora("ostile9", "/articolo")
+        c = sqlite3.connect(self.db)
+        c.execute("UPDATE snapshots SET title=? WHERE short='ostile9'", ("</h1><script>document.body.textContent='BUCATO'</script><img src=file:///etc/passwd>",))
+        c.commit()
+        c.close()
+        self.assertIn("verbale generato", self.php(self.app / "prova.php", "verbale", "ostile9").stdout)
+        t = subprocess.run(["pdftotext", d / "verbale.pdf", "-"], capture_output=True, text=True).stdout
+        self.assertIn("<script>", t)
+        self.assertIn("Integrità", t)
+        self.assertNotIn("<script>document", self.verifica(c=self.riga("ostile9")["verify_code"]))
+
+    def test_sigillo_tardivo(self):
+        d = self.data / "antica1"
+        (d / "site").mkdir(parents=True)
+        for n in ("shot.png", "text.txt", "site/a b.html", "bundle.zip"):
+            (d / n).write_text(n)
+        (d / "index.html").write_text('<div><a href="bundle.zip">Bundle ZIP</a></div>')
+        c = sqlite3.connect(self.db)
+        c.execute("INSERT INTO snapshots(short,url,title,status,ts) VALUES('antica1','https://example.org/','Antica','ready','2026-04-07 10:00:00')")
+        c.commit()
+        c.close()
+        prima = {p: p.read_bytes() for p in d.rglob("*") if p.is_file() and p.name != "index.html"}
+        x = self.php(self.app / "prova.php", "verbale", "antica1")
+        self.assertEqual(x.returncode, 1)               # senza impronte non c'è verbale
+        self.assertIn("sigillata: 4 file", self.php(self.app / "prova.php", "sigilla", "antica1").stdout)
+        self.assertEqual(prima, {p: p.read_bytes() for p in prima})
+        self.assertFalse((d / "SHA256SUMS").exists())
+        v = subprocess.run(["sha256sum", "-c", "--strict", "--quiet", "SIGILLO.sha256"], cwd=d, capture_output=True, text=True)
+        self.assertEqual((v.returncode, v.stdout + v.stderr), (0, ""))
+        r = self.riga("antica1")
+        self.assertEqual((r["sealed_ots"], r["rfc3161_at"], r["ts"]), ("stamped", None, "2026-04-07 10:00:00"))
+        t = " ".join(subprocess.run(["pdftotext", d / "verbale.pdf", "-"], capture_output=True, text=True).stdout.split())
+        self.assertIn("nata senza manifesto", t)
+        self.assertIn("dichiarazione di questo archivio", self.verifica(c=r["verify_code"]))
+        sig = (d / "SIGILLO.sha256").read_bytes()
+        self.assertIn("gia' sigillata", self.php(self.app / "prova.php", "sigilla", "antica1").stdout)
+        self.assertEqual(sig, (d / "SIGILLO.sha256").read_bytes())
+        self.assertIn("integra", self.php(self.app / "prova.php", "controlla", "antica1").stdout)
+        # una cattura nuova ha già il manifesto completo
+        self.lavora("nuova11", "/articolo")
+        self.assertIn("non serve", self.php(self.app / "prova.php", "sigilla", "nuova11").stdout)
 
     def lavora(self, short, path, parent=None):
         c = sqlite3.connect(self.db)
@@ -316,7 +499,7 @@ class Worker(Base):
         self.assertEqual((r["status"], r["quality"], r["ots_status"], r["title"], r["http_status"]),
                          ("ready", "ok", "stamped", "Titolo & prova", 200))
         nel = {x.split("  ", 1)[1] for x in (d / "SHA256SUMS").read_text().splitlines()}
-        fuori = {"index.html", "index.css", "SHA256SUMS", "SHA256SUMS.ots", "bundle.zip"}
+        fuori = {"index.html", "index.css", "SHA256SUMS", "SHA256SUMS.ots", "SHA256SUMS.tsr", "bundle.zip", "verbale.pdf"}
         self.assertEqual({str(p.relative_to(d)) for p in d.rglob("*") if p.is_file()} - fuori, nel)
         self.assertIn("warc/pagina1.warc.gz", nel)
         self.assertTrue(any(x.startswith("site/") and "articolo" in x for x in nel))
@@ -339,7 +522,9 @@ class Worker(Base):
         d, r = self.lavora("antibot", "/antibot")
         self.assertEqual((r["status"], r["quality"], r["ots_status"]), ("ready", "bloccata", "none"))
         self.assertIn("anti-bot", r["status_msg"])
-        self.assertFalse((d / "SHA256SUMS.ots").exists())
+        self.assertFalse((d / "SHA256SUMS.ots").exists() or (d / "SHA256SUMS.tsr").exists())
+        t = subprocess.run(["pdftotext", d / "verbale.pdf", "-"], capture_output=True, text=True).stdout
+        self.assertIn("DA RIVEDERE", t)
 
     def test_404_marcata(self):
         _, r = self.lavora("manca04", "/manca")

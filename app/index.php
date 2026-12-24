@@ -91,7 +91,7 @@ layout_masthead('sheet');
       </label>
       <button type="submit">Sviluppa</button>
       <span class="hint">Genera: copia statica, pagina in 1 file, PNG a piena pagina, PDF,
-        TXT, ZIP, <code>SHA256SUMS</code>. Permalink in <code>/archives/&lt;short&gt;/</code>.</span>
+        TXT, WARC, ZIP, <code>SHA256SUMS</code> e verbale. Permalink in <code>/archives/&lt;short&gt;/</code>.</span>
     </form>
   </div>
 
@@ -187,11 +187,15 @@ layout_masthead('sheet');
         <a href="<?= $base ?>/" target="_blank" rel="noopener">Indice</a>
         <a href="<?= $base ?>/warc/<?= h(rawurlencode($short)) ?>.warc.gz" target="_blank" rel="noopener">WARC</a>
         <a href="sites.php?site=<?= h(rawurlencode($short)) ?>">Dettaglio</a>
+        <?php if (is_file(DATA_DIR . "/$short/verbale.pdf")): ?><a href="<?= $base ?>/verbale.pdf" target="_blank" rel="noopener">Verbale</a><?php endif; ?>
+        <?php if (!empty($r['verify_code'])): ?><a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">Verifica</a><?php endif; ?>
         <span class="spring"></span>
         <?php elseif ($isWiki): ?>
         <a href="<?= $base ?>/" target="_blank" rel="noopener">Indice</a>
         <a href="<?= $base ?>/bundle.zip" target="_blank" rel="noopener">ZIP</a>
         <?php if (isset($wikiOf[$short])): ?><a href="wiki.php?page=<?= $wikiOf[$short] ?>">Dossier</a><?php endif; ?>
+        <?php if (is_file(DATA_DIR . "/$short/verbale.pdf")): ?><a href="<?= $base ?>/verbale.pdf" target="_blank" rel="noopener">Verbale</a><?php endif; ?>
+        <?php if (!empty($r['verify_code'])): ?><a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">Verifica</a><?php endif; ?>
         <span class="spring"></span>
         <?php else: ?>
         <a href="<?= $base ?>/shot.png" target="_blank" rel="noopener">PNG</a>
@@ -199,6 +203,8 @@ layout_masthead('sheet');
         <a href="<?= $base ?>/text.txt" target="_blank" rel="noopener">TXT</a>
         <a href="<?= $base ?>/bundle.zip" target="_blank" rel="noopener">ZIP</a>
         <?php if ($hasWarc): ?><a href="replay.php?short=<?= h(rawurlencode($short)) ?>">WARC</a><?php endif; ?>
+        <?php if (is_file(DATA_DIR . "/$short/verbale.pdf")): ?><a href="<?= $base ?>/verbale.pdf" target="_blank" rel="noopener">Verbale</a><?php endif; ?>
+        <?php if (!empty($r['verify_code'])): ?><a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">Verifica</a><?php endif; ?>
         <span class="spring"></span>
         <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
@@ -268,6 +274,8 @@ layout_masthead('sheet');
           <a href="<?= $base ?>/text.txt" target="_blank" rel="noopener">txt</a> ·
           <a href="<?= $base ?>/bundle.zip" target="_blank" rel="noopener">zip</a>
           <?php endif; ?>
+          <?php if (!empty($r['verify_code'])): ?><br><a href="<?= $base ?>/verbale.pdf" target="_blank" rel="noopener">verbale</a> ·
+          <a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">verifica</a><?php endif; ?>
         </td>
         <td class="nowrap">
           <?php if (!$isWiki): ?>

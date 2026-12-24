@@ -54,6 +54,7 @@ BODY_MAX = 25 * 1024 * 1024         # corpo di una risposta nel WARC
 BODIES_MAX = 200 * 1024 * 1024      # somma dei corpi nel WARC
 FILES_OUT = ("shot.png", "thumb.webp", "page.pdf", "dom.html", "text.txt",
              "pagina.warc.gz", "pagina.cdxj", "capture.json")
+HTML_MAX = 8 * 1024 * 1024
 FILE_MAX = 512 * 1024 * 1024
 SERVICE_TIMEOUT = 240
 
@@ -483,13 +484,11 @@ def chrome_args(chrome, profile, port, no_sandbox):
     return a + ["about:blank"]
 
 
-def capture(out, url, port=None, max_h=15000, dom_only=False, settle=0, no_sandbox=False):
-    if not re.match(r"https?://[^/]", url, re.I):
-        raise Fail("sono ammessi solo indirizzi http/https")
+def launch(port, no_sandbox):
+    """Avvia Chromium: (processo, profilo, lettura, scrittura)."""
     chrome = shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")
     if not chrome:
         raise Fail("Chromium assente")
-    t0 = time.time()
     profile = tempfile.mkdtemp(prefix="snapper-chromium-")
     # Chromium vuole la pipe sui descrittori 3 e 4: si occupano i numeri bassi,
     # cosi' ne' le nostre pipe ne' quella interna di subprocess ci finiscono sopra
@@ -518,13 +517,48 @@ def capture(out, url, port=None, max_h=15000, dom_only=False, settle=0, no_sandb
                             preexec_fn=fds, start_new_session=True)
     for fd in (*low, to_r, fr_w):
         os.close(fd)
-    warc = None
 
     def stop(*_):
         kill(proc)
         shutil.rmtree(profile, ignore_errors=True)
         os._exit(124)
     signal.signal(signal.SIGTERM, stop)
+    return proc, profile, fr_r, to_w
+
+
+def close(proc, profile, *fds):
+    kill(proc)
+    for fd in fds:
+        os.close(fd)
+    shutil.rmtree(profile, ignore_errors=True)
+
+
+def stampa(out, html, no_sandbox=False):
+    """HTML scritto da Snapper (il verbale) -> page.pdf, senza script e senza rete."""
+    proc, profile, fr_r, to_w = launch(1, no_sandbox)       # porta 1: ogni connessione fallisce
+    try:
+        cdp = CDP(fr_r, to_w)
+        tid = cdp.call("Target.createTarget", {"url": "about:blank"}, session=None)["targetId"]
+        cdp.session = cdp.call("Target.attachToTarget", {"targetId": tid, "flatten": True}, session=None)["sessionId"]
+        cdp.call("Emulation.setScriptExecutionDisabled", {"value": True})
+        frame = cdp.call("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        cdp.call("Page.setDocumentContent", {"frameId": frame, "html": html})
+        pdf = cdp.call("Page.printToPDF", {
+            "printBackground": True, "preferCSSPageSize": True, "displayHeaderFooter": True, "headerTemplate": "<span></span>",
+            "footerTemplate": '<div style="width:100%;text-align:center;font:7px sans-serif;color:#6f6857">'
+                              '<span class="pageNumber"></span> / <span class="totalPages"></span></div>'}, 60)
+        with open(os.path.join(out, "page.pdf"), "wb") as f:
+            f.write(base64.b64decode(pdf["data"]))
+    finally:
+        close(proc, profile, to_w, fr_r)
+
+
+def capture(out, url, port=None, max_h=15000, dom_only=False, settle=0, no_sandbox=False):
+    if not re.match(r"https?://[^/]", url, re.I):
+        raise Fail("sono ammessi solo indirizzi http/https")
+    t0 = time.time()
+    proc, profile, fr_r, to_w = launch(port, no_sandbox)
+    warc = None
 
     path = lambda n: os.path.join(out, n)
 
@@ -617,10 +651,7 @@ def capture(out, url, port=None, max_h=15000, dom_only=False, settle=0, no_sandb
         save("capture.json", json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8", "replace"))
         return meta
     finally:
-        kill(proc)
-        for fd in (to_w, fr_r):
-            os.close(fd)
-        shutil.rmtree(profile, ignore_errors=True)
+        close(proc, profile, to_w, fr_r)
 
 
 def kill(proc):
@@ -675,11 +706,14 @@ def serve():
     # il 4 servono a Chromium (vedi capture)
     while os.open(os.devnull, os.O_RDWR) < 10:
         pass
-    q = json.loads(sys.stdin.buffer.readline(65536))
+    q = json.loads(sys.stdin.buffer.readline(HTML_MAX * 2))
     with tempfile.TemporaryDirectory(prefix="snapper-") as d:
         try:
-            port = relay(str(q["proxy_socket"]))
-            capture(d, str(q["url"]), port, int(q["max_h"]), bool(q["dom_only"]), int(q["settle"]))
+            if "html" in q:
+                stampa(d, str(q["html"]))
+            else:
+                port = relay(str(q["proxy_socket"]))
+                capture(d, str(q["url"]), port, int(q["max_h"]), bool(q["dom_only"]), int(q["settle"]))
             for n in FILES_OUT:
                 p = os.path.join(d, n)
                 if os.path.isfile(p):
@@ -693,13 +727,14 @@ def serve():
         out.flush()
 
 
-def via_service(a):
+def via_service(a, html=None):
     """Il browser e' considerato ostile: si accettano solo nomi noti e dimensioni limitate."""
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(SERVICE_TIMEOUT)
     s.connect(a.service)
-    s.sendall(json.dumps({"url": a.url, "proxy_socket": a.proxy_socket, "max_h": a.max_height,
-                          "dom_only": a.dom_only, "settle": a.settle}).encode() + b"\n")
+    q = {"html": html} if html is not None else {"url": a.url, "proxy_socket": a.proxy_socket, "max_h": a.max_height,
+                                                 "dom_only": a.dom_only, "settle": a.settle}
+    s.sendall(json.dumps(q).encode() + b"\n")
     end = time.monotonic() + SERVICE_TIMEOUT
     seen = set()
     with s, s.makefile("rb") as f:
@@ -732,9 +767,9 @@ def main():
         serve()
         return 0
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["run"])
+    ap.add_argument("mode", choices=["run", "stampa"])
     ap.add_argument("out")
-    ap.add_argument("url")
+    ap.add_argument("url", help="indirizzo (run) o file HTML (stampa)")
     ap.add_argument("--proxy-port", type=int)
     ap.add_argument("--proxy-socket")
     ap.add_argument("--service")
@@ -742,13 +777,27 @@ def main():
     ap.add_argument("--dom-only", action="store_true")
     ap.add_argument("--settle", type=int, default=0)
     a = ap.parse_args()
+    no_sandbox = os.environ.get("SNAPPER_NO_SANDBOX") == "1"
     try:
-        if a.service and a.proxy_socket and os.path.exists(a.service) and os.path.exists(a.proxy_socket):
+        if a.mode == "stampa":
+            with open(a.url, encoding="utf-8") as f:
+                html = f.read(HTML_MAX)
+            # il verbale e' HTML nostro, senza script e senza rete: se il servizio manca o e'
+            # di una versione che non sa stampare, basta il browser locale con la sua sandbox
+            try:
+                if not (a.service and os.path.exists(a.service)):
+                    raise Fail("servizio assente")
+                via_service(a, html)
+                print("stampa: servizio isolato", file=sys.stderr)
+            except (Fail, OSError, ValueError, KeyError):
+                stampa(a.out, html, no_sandbox)
+                print("stampa: browser locale", file=sys.stderr)
+        elif a.service and a.proxy_socket and os.path.exists(a.service) and os.path.exists(a.proxy_socket):
             via_service(a)
             print("capture: browser nel servizio isolato", file=sys.stderr)
         else:
             capture(a.out, a.url, a.proxy_port, a.max_height, a.dom_only, a.settle,
-                    os.environ.get("SNAPPER_NO_SANDBOX") == "1")
+                    no_sandbox)
             print("capture: browser locale", file=sys.stderr)
         return 0
     except (Fail, OSError, ValueError, KeyError) as ex:

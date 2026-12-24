@@ -20,7 +20,11 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 |---|---|
 | ![Le risposte archiviate, una per riga](docs/img/warc.jpg) | ![Impronta, marca temporale e file della prova](docs/img/scheda.jpg) |
 
-*Archivio di prova con pagine scelte per l'occasione; la marca temporale qui non è attiva.*
+| Verbale di acquisizione | Verifica pubblica |
+|---|---|
+| ![Dati, impronte e marche di una cattura](docs/img/verbale.jpg) | ![I file scelti si confrontano nel browser](docs/img/verifica.jpg) |
+
+*Archivio di prova con pagine scelte per l'occasione; OpenTimestamps qui non è attivo.*
 
 ## Caratteristiche
 
@@ -45,6 +49,9 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   estrarlo e controllarne i file contro il `SHA256SUMS` che contiene — è quel
   manifesto a portare la marca (includervi l'impronta del bundle, che a sua
   volta contiene il manifesto, sarebbe circolare).
+- **Valore di prova**: una seconda marca temporale RFC 3161, un **verbale PDF** per
+  ogni cattura, una **pagina pubblica di verifica** e un sigillo per le prove nate
+  senza manifesto. Vedi [Valore di prova](#valore-di-prova).
 - **Validazione della cattura**: se il server non risponde affatto, la cattura
   viene marcata `error` invece di archiviare (e marcare temporalmente) la
   schermata d'errore del browser. Una risposta `4xx`/`5xx` resta archiviabile —
@@ -104,6 +111,9 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 | `deploy/aggiorna.sh`, `deploy/pacchetto.sh` | aggiornamento con prova generale, backup e ritorno indietro |
 | `tests/` | test automatici, eseguiti anche da GitHub Actions |
 | `app/worker-db.php` | scritture DB del worker via prepared statement |
+| `app/provalib.php` | marca RFC 3161, verbale, sigillo tardivo, controllo (solo include) |
+| `app/prova.php` | sigilla, rigenera il verbale, controlla, cambia il codice di verifica (solo CLI) |
+| `app/verifica.php`, `app/assets/verifica.js` | verifica pubblica di una prova, senza accesso |
 | `app/drain.php` | avvio dei lavori in coda entro `MAX_CONCURRENCY` (`flock`) |
 | `app/migrate.php` | migrazione idempotente dello schema |
 | `app/reindex-fts.php` | ricostruisce l'indice full-text dai `text.txt` su disco |
@@ -144,7 +154,9 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   `ots_status`, `diff_pct`, `done_at` (conclusione della cattura: cursore
   degli eventi), `source` (`web`, `watch`, `api:<nome token>`), `kind`
   (`page`, `wiki`, `site`), `started_at` (avvio effettivo), `quality` (`ok`, `http`,
-  `bloccata`, `errore`, `vuota`, `parziale`).
+  `bloccata`, `errore`, `vuota`, `parziale`), `manifest_sha` (impronta del manifesto),
+  `rfc3161_at` (ora della marca), `verify_code` (codice della verifica pubblica),
+  `sealed_at` e `sealed_ots` (sigillo tardivo).
 - `snapshots_fts` — indice FTS5 (`title`, `url`, `body`).
 - `watches` — URL osservati: `url`, `title`, `every_hours`, `last_run`,
   `last_short`, `enabled`.
@@ -432,6 +444,51 @@ sudo -u www-data php /var/www/html/snapper/api-token.php create integrazione --s
 sudo -u www-data php /var/www/html/snapper/api-token.php revoke telegram-bot
 ```
 
+## Valore di prova
+
+Ogni cattura conclusa produce, oltre al manifesto:
+
+| File | Contenuto |
+|---|---|
+| `SHA256SUMS.ots` | marca OpenTimestamps, ancorata a Bitcoin dopo qualche ora |
+| `SHA256SUMS.tsr` | marca RFC 3161 di un'autorità di marcatura, valida subito |
+| `verbale.pdf` | dati di acquisizione, impronte, marche, istruzioni di verifica, QR |
+
+**Marca RFC 3161.** Si chiede a DigiCert e, se non risponde, a Sectigo; parte solo
+un'impronta. Snapper conserva la marca solo se supera la verifica. Le autorità si
+cambiano con `TSA_URLS` in `config.php`; `[]` la disattiva. Non è una marca temporale
+qualificata eIDAS. Le catture «Da rivedere» non la ricevono.
+
+**Verbale.** Lo stampa Chromium senza script e senza rete, nel servizio isolato se
+installato. Non è nel manifesto, perché ne riporta l'impronta, e si può rigenerare.
+È un riepilogo tecnico, non una perizia.
+
+**Verifica pubblica.** `verifica.php` non richiede l'accesso, ma mostra una prova solo a
+chi ha il suo codice casuale di 128 bit, scritto nel verbale. Chi ha il codice vede
+titolo, indirizzo, data, impronte e marche, e scarica manifesti, marche e verbale. I file
+da controllare restano nel suo browser, che ne calcola l'impronta. Chi non vuole fidarsi
+della pagina usa i comandi del verbale:
+
+```bash
+sha256sum -c SHA256SUMS
+openssl ts -verify -data SHA256SUMS -in SHA256SUMS.tsr -CAfile /etc/ssl/certs/ca-certificates.crt
+ots verify SHA256SUMS.ots
+```
+
+**Sigillo tardivo.** Per le prove nate senza manifesto, o con un manifesto parziale,
+`SIGILLO.sha256` raccoglie le impronte calcolate oggi, con le due marche. Dimostra che i
+file esistevano, identici, alla data del sigillo; non dimostra la data di cattura, e il
+verbale lo dice. I file della cattura non vengono modificati.
+
+```bash
+sudo -u www-data php /var/www/html/snapper/prova.php sigilla --tutte      # solo dove serve
+sudo -u www-data php /var/www/html/snapper/prova.php controlla --tutte    # impronte e marche
+sudo -u www-data php /var/www/html/snapper/prova.php verbale <codice>     # rigenera il verbale
+sudo -u www-data php /var/www/html/snapper/prova.php codice <codice>      # revoca il collegamento di verifica
+```
+
+`controlla` esce con 1 se trova un file mancante o modificato, o una marca non valida.
+
 ## Strumenti opzionali
 
 | Strumento | A cosa serve | Se manca |
@@ -440,6 +497,8 @@ sudo -u www-data php /var/www/html/snapper/api-token.php revoke telegram-bot
 | `poppler-utils` | testo e anteprima dei PDF archiviati | PDF conservato, ma non ricercabile |
 | `tesseract` | OCR di fallback per pagine senza testo | nessun testo per quelle pagine |
 | ImageMagick (`compare`,`convert`,`identify`) | diff visivo tra versioni | nessun `diff.png` / `diff_pct` |
+| `openssl`, `curl` | marca RFC 3161 | solo hash e OpenTimestamps |
+| `qrencode` | codice QR nel verbale | resta l'indirizzo scritto |
 | `ots` (opentimestamps-client) | marca temporale sui `SHA256SUMS` | solo hash, niente timestamp |
 
 `monolith` non è su apt in Debian: il binario ufficiale è su
@@ -481,7 +540,8 @@ python3 -m unittest discover -s tests -v
 ```
 
 Un sito locale fa da bersaglio, senza rete esterna: cattura, WARC, pagine ostili,
-cookie, qualità, servizio isolato e `worker.sh` dall'inizio alla fine. Su GitHub
+cookie, qualità, servizio isolato, marche (con un'autorità locale), verbale, verifica,
+sigillo e `worker.sh` dall'inizio alla fine. Su GitHub
 Actions girano con un utente senza privilegi e la sandbox di Chromium attiva.
 
 ## Licenza

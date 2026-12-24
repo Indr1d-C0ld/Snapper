@@ -496,3 +496,22 @@ details.panel summary{cursor:pointer;color:var(--muted);font:600 12px var(--sans
 .rp-pre{font:11.5px/1.5 var(--mono);background:var(--bg-sunk);border:1px solid var(--line);padding:.6rem .8rem;overflow-x:auto;
   white-space:pre-wrap;overflow-wrap:anywhere;color:var(--paper-2);max-height:20rem}
 .rp-frame{width:100%;height:75vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff}
+
+/* ---- verifica pubblica di una prova ---- */
+.verifica{max-width:62rem}
+.verifica .panel{margin-bottom:1.2rem}
+.verifica dl{display:grid;grid-template-columns:minmax(8rem,12rem) 1fr;gap:.35rem 1rem;margin:0 0 1rem}
+.verifica dt{opacity:.7}
+.verifica dd{margin:0;overflow-wrap:anywhere}
+.verifica .ops{display:flex;flex-wrap:wrap;gap:.5rem 1rem}
+.verifica .drop{display:block;position:relative;border:1px dashed currentColor;padding:2rem 1rem;text-align:center;cursor:pointer}
+.verifica .drop.sopra,.verifica .drop:focus-within{outline:2px solid currentColor}
+.verifica .drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.verifica #esito{font-weight:700}
+.verifica #righe{list-style:none;padding:0;overflow-wrap:anywhere}
+.verifica #righe li{padding:.3rem 0 .3rem 1.6rem;position:relative}
+.verifica #righe li::before{position:absolute;left:0;font-weight:700}
+.verifica #righe .si::before{content:"✓";color:#8fbf7f}
+.verifica #righe .no::before{content:"✗";color:#ef7a6b}
+.verifica #righe .dubbio::before{content:"?"}
+@media (max-width:560px){.verifica dl{grid-template-columns:1fr}.verifica dt{margin-top:.4rem}}

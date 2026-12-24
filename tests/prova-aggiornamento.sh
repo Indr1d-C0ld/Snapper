@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Installa la versione di ottobre in un contenitore usa e getta e prova aggiorna.sh.
+# Installa una versione precedente in un contenitore usa e getta e prova aggiorna.sh.
+#   prova-aggiornamento.sh [commit di partenza]
 # SOLO per la CI: scrive in /var/www, /srv ed /etc.
 set -Eeuo pipefail
 [ -f /.dockerenv ] || { echo "solo dentro un contenitore"; exit 2; }
 trap 'echo "FALLITO alla riga $LINENO"; journalctl -u "snapper-browser@*" -n 40 --no-pager || true' ERR
-PRIMA=4665eeb
+PRIMA="${1:-4665eeb}"
 APP=/var/www/html/snapper
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 cd /repo
 
 mkdir -p "$APP" /srv/snapshots /var/www/html/archives /root/vecchio
-git archive "$PRIMA" app | tar -x -C /root/vecchio
+git archive "$PRIMA" app deploy | tar -x -C /root/vecchio
 cp -r /root/vecchio/app/. "$APP/"
 mv "$APP/config.sample.php" "$APP/config.php"
 sqlite3 /srv/snapshots/snapper.db "
@@ -23,8 +24,15 @@ chown -R www-data:www-data "$APP" /srv/snapshots /var/www/html/archives
 runuser -u www-data -- php "$APP/migrate.php" >/dev/null
 cp deploy/apache-archives.conf.sample /etc/apache2/conf-available/snapper-archives.conf
 a2enmod -q headers; a2enconf -q snapper-archives; systemctl restart apache2
+# la versione di partenza puo' avere gia' il browser isolato: va ritrovato attivo
+ISOLATO=0
+if [ -f /root/vecchio/deploy/install-browser.sh ]; then bash /root/vecchio/deploy/install-browser.sh; ISOLATO=1; fi
 
-vecchio(){ ! systemctl is-active --quiet snapper-browser.socket && diff -r -x config.php -x config.sample.php /root/vecchio/app "$APP"; }
+vecchio(){
+  local s=0
+  if systemctl is-active --quiet snapper-browser.socket; then s=1; fi
+  [ "$s" = "$ISOLATO" ] && diff -r -x config.php -x config.sample.php -x __pycache__ /root/vecchio/app "$APP"
+}
 nuovo(){ systemctl is-active --quiet snapper-browser.socket && diff -r -x config.php -x config.sample.php -x __pycache__ /repo/app "$APP"; }
 righe(){ sqlite3 /srv/snapshots/snapper.db "SELECT short,status FROM snapshots ORDER BY id"; }
 bash deploy/pacchetto.sh "$PRIMA" /root/pacchetto
@@ -40,7 +48,7 @@ vecchio
 echo "=== --prova non cambia nulla"
 bash "$A" --prova
 vecchio
-if sqlite3 /srv/snapshots/snapper.db 'SELECT quality FROM snapshots' 2>/dev/null; then exit 1; fi
+if sqlite3 /srv/snapshots/snapper.db 'SELECT sealed_at FROM snapshots' 2>/dev/null; then exit 1; fi
 
 echo "=== una cattura in corso ferma l'aggiornamento"
 runuser -u www-data -- bash -c "exec -a '$APP/worker.sh' sleep 300" & sleep 1

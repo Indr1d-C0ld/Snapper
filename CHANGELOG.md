@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-24 — Valore di prova
+
+**Per aggiornare**: `deploy/aggiorna.sh`, poi una volta sola
+`sudo -u www-data php /var/www/html/snapper/prova.php sigilla --tutte`. A mano:
+`migrate.php` va eseguito *prima* di copiare gli altri file (cinque colonne nuove).
+
+- **Marca temporale RFC 3161** accanto a OpenTimestamps, per pagine, voci e siti:
+  DigiCert, con Sectigo di riserva. Conservata solo se si verifica.
+- **Verbale PDF** per ogni cattura: acquisizione, impronte, marche, come verificare e
+  che cosa la prova non dimostra.
+- **Pagina pubblica di verifica** (`verifica.php`), accessibile solo con il codice
+  scritto nel verbale; i file da controllare non lasciano il browser. Il codice si revoca.
+- **Sigillo tardivo** per le prove senza manifesto o con un manifesto parziale: dichiara
+  la propria data e non tocca i file originali.
+- `prova.php`: `sigilla`, `verbale`, `controlla`, `codice`.
+- `aggiorna.sh`: il ritorno indietro conserva il browser isolato, se c'era già.
+- Quando OpenTimestamps si completa, anche lo ZIP riceve la marca aggiornata.
+- API: `rfc3161_at`, `sealed_at` e `verify` nello stato di una prova.
+
 ## 2026-12-24 — Cattura affidabile e browser isolato
 
 **Per aggiornare**: `deploy/aggiorna.sh` (vedi README). A mano: `migrate.php` va eseguito
