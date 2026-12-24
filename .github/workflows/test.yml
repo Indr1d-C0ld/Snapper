@@ -5,16 +5,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    container: debian:trixie
+    container:
+      image: debian:trixie
+      # serve ai user namespace della sandbox di Chromium; la macchina è usa e getta
+      options: --privileged
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils shellcheck procps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Sintassi
         run: |
           for f in app/*.php tests/*.php; do php -l "$f"; done
           python3 -m compileall -q app bot tests
           shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/install-browser.sh
       - name: Test
-        # nel container (root, senza user namespace) la sandbox di Chromium non parte
-        env: { SNAPPER_NO_SANDBOX: "1" }
-        run: python3 -m unittest discover -s tests -v
+        # come in esercizio: utente senza privilegi e sandbox attiva
+        run: |
+          echo 0 > /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          useradd -m prova
+          chown -R prova: .
+          runuser -u prova -- env HOME=/home/prova python3 -m unittest discover -s tests -v

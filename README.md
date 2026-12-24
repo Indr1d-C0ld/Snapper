@@ -451,7 +451,8 @@ python3 -m unittest discover -s tests -v
 ```
 
 Un sito locale fa da bersaglio, senza rete esterna: cattura, WARC, pagine ostili,
-cookie, qualità, servizio isolato e `worker.sh` dall'inizio alla fine.
+cookie, qualità, servizio isolato e `worker.sh` dall'inizio alla fine. Su GitHub
+Actions girano con un utente senza privilegi e la sandbox di Chromium attiva.
 
 ## Licenza
 
