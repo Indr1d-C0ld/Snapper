@@ -7,8 +7,8 @@ set -Eeuo pipefail
 # cron esegue con PATH=/usr/bin:/bin: senza questa riga gli strumenti
 # installati in /usr/local/bin (es. ots) risultano "non installati".
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
-APPDIR="/var/www/html/snapper"
-PHP="$(command -v php || echo /usr/bin/php)"
+# shellcheck source=app/percorsi.sh
+. "$(dirname "$(readlink -f "$0")")/percorsi.sh"
 
 # 1) ricatture programmate: per ogni watch scaduto, clona come nuova versione "pending"
 "$PHP" -r '

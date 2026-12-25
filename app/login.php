@@ -5,7 +5,7 @@ require __DIR__ . '/lib.php';
 boot_session();
 
 if (($_SESSION['ok'] ?? false) === true) {
-    header('Location: /snapper/index.php');
+    header('Location: ' . app_url() . '/index.php');
     exit;
 }
 
@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['seen'] = time();
             $_SESSION['csrf'] = bin2hex(random_bytes(32));
             audit("LOGIN ok ip=$ip");
-            header('Location: /snapper/index.php');
+            header('Location: ' . app_url() . '/index.php');
             exit;
         }
 

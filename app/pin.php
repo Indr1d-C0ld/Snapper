@@ -38,4 +38,4 @@ $page = (int)($_POST['page'] ?? 1);
 if ($page > 1) {
     $params['page'] = $page;
 }
-header('Location: /snapper/index.php' . ($params ? '?' . http_build_query($params) : ''));
+header('Location: ' . app_url() . '/index.php' . ($params ? '?' . http_build_query($params) : ''));

@@ -274,7 +274,7 @@ if (isset($_GET['page'])) {
       <div class="wk-jobs">
       <?php foreach ($jobs as $j): $n = count(json_decode((string)$j['revids'], true) ?: []); ?>
         <span class="wk-job"><?= status_stamp((string)$j['status']) ?>
-          <a href="/archives/<?= h(rawurlencode($j['short'])) ?>/" target="_blank" rel="noopener"><?= h($j['short']) ?></a>
+          <a href="<?= h(arch_url()) ?>/<?= h(rawurlencode($j['short'])) ?>/" target="_blank" rel="noopener"><?= h($j['short']) ?></a>
           · <?= $n ?> rev. · <?= h(ts_local($j['ts'])) ?>
           <?php if (!empty($j['status_msg'])): ?><span class="wk-warn"><?= h($j['status_msg']) ?></span><?php endif; ?>
         </span>
@@ -300,7 +300,7 @@ if (isset($_GET['page'])) {
         <thead><tr><th title="Revisione di partenza">A</th><th title="Revisione d'arrivo">B</th><th>Data (ora italiana)</th><th>Revisione</th><th>Autore</th><th>Commento</th><th class="num">Byte</th><th>sha1</th><th>Prova</th></tr></thead>
         <tbody>
         <?php foreach ($revs as $r):
-            $base = '/archives/' . rawurlencode((string)$r['short']);
+            $base = arch_url() . '/' . rawurlencode((string)$r['short']);
             $rid = (int)$r['revid']; ?>
           <tr>
             <td><input type="radio" name="a" value="<?= $rid ?>" <?= $rid === $defA ? 'checked' : '' ?> aria-label="A: revisione <?= $rid ?>"></td>
@@ -454,7 +454,7 @@ if (isset($_GET['lang'], $_GET['title'])) {
               <?php if ($r['restores']): ?><span class="wk-b rv" title="Il testo torna identico (stesso sha1) a quello della revisione <?= (int)$r['restores']['revid'] ?>">= <?= h(ts_local($r['restores']['ts'])) ?></span><?php endif; ?>
             </td>
             <td class="nowrap">
-              <?php if (isset($done[$id])): ?><a class="wk-b ok" href="/archives/<?= h(rawurlencode($done[$id])) ?>/rev/<?= $id ?>/" target="_blank" rel="noopener">archiviata</a>
+              <?php if (isset($done[$id])): ?><a class="wk-b ok" href="<?= h(arch_url()) ?>/<?= h(rawurlencode($done[$id])) ?>/rev/<?= $id ?>/" target="_blank" rel="noopener">archiviata</a>
               <?php elseif (isset($pending[$id])): ?><span class="wk-b">in arrivo</span><?php endif; ?>
             </td>
           </tr>
@@ -469,20 +469,8 @@ if (isset($_GET['lang'], $_GET['title'])) {
       <?php if ($next !== null): ?><a href="wiki.php?<?= h(http_build_query($base + $fq + ['cont' => $next])) ?>">più vecchie ›</a><?php endif; ?>
     </nav>
 
-    <script>
-    (function () {
-      var boxes = document.querySelectorAll('#acq input[name="rev[]"]');
-      var out = document.getElementById('selcount');
-      var sel = document.querySelector('#acq input[value="sel"]');
-      function upd() {
-        var n = 0; boxes.forEach(function (b) { if (b.checked) n++; });
-        out.textContent = n ? '(' + n + ')' : '';
-        if (n) sel.checked = true;
-      }
-      boxes.forEach(function (b) { b.addEventListener('change', upd); });
-      upd();
-    })();
-    </script>
+    <?= asset_js('wiki.js') ?>
+
     <?php
     echo '</div>';
     layout_foot();

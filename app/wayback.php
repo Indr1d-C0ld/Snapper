@@ -51,4 +51,4 @@ if ($scelta) {
 }
 wb_salva($pdo, $short, $data, $testo);
 audit('WAYBACK ip=' . client_ip() . " short=$short copie=" . count($data['copie']) . ($data['errore'] ? ' errore' : ''));
-header('Location: /snapper/scheda.php?s=' . rawurlencode($short) . '#wayback');
+header('Location: ' . app_url() . '/scheda.php?s=' . rawurlencode($short) . '#wayback');

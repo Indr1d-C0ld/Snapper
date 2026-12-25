@@ -16,7 +16,11 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only');
 }
 
-$dbPath = getenv('SNAPPER_DB') ?: '/srv/snapshots/snapper.db';
+$dbPath = getenv('SNAPPER_DB') ?: (function (): string {
+    is_file(__DIR__ . '/config.php') or exit("manca config.php: indica il database con SNAPPER_DB\n");
+    require __DIR__ . '/config.php';
+    return DB_PATH;
+})();
 $pdo = new PDO('sqlite:' . $dbPath, null, null, [
     PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

@@ -5,9 +5,16 @@
 # NB: richiede "AllowOverride" NON necessario (config a livello server).
 # Idealmente servi /archives/ da un HOSTNAME separato (es. archive.example.org):
 # in tal caso sposta questo blocco in quel VirtualHost e il cookie di sessione
-# (path /snapper/, host applicativo) non raggiungerà mai gli archivi.
+# (path di APP_URL, host applicativo) non raggiungerà mai gli archivi.
 
-<Directory /var/www/html/archives>
+# Gli stessi percorsi di config.php (cartella dell'applicazione e ARCH_DIR).
+Define SNAPPER_APP /var/www/html/snapper
+Define SNAPPER_ARCH /var/www/html/archives
+# Se non stanno sotto il DocumentRoot, o con altri indirizzi (APP_URL e ARCH_URL):
+# Alias /snapper  ${SNAPPER_APP}
+# Alias /archives ${SNAPPER_ARCH}
+
+<Directory ${SNAPPER_ARCH}>
     Options -ExecCGI -Includes -Indexes +FollowSymLinks
     AllowOverride None
     Require all granted
@@ -45,8 +52,12 @@
 
 # Blocca l'accesso web diretto agli include e agli script di manutenzione:
 # sono tutti eseguibili solo da CLI e non hanno controllo di sessione.
-<Directory /var/www/html/snapper>
-    <FilesMatch "^(config|lib|worker-db|drain|migrate|reindex-fts|api-token|wikilib|wiki-worker|wikidiff|crawllib|crawl-worker|prova|provalib|cercalib|waczlib|waybacklib|wiki-watch|site-watch)\.php$">
+<Directory ${SNAPPER_APP}>
+    AllowOverride None
+    Require all granted
+    DirectoryIndex index.php
+    Options -Indexes +FollowSymLinks
+    <FilesMatch "^(config|nucleo|lib|worker-db|drain|migrate|reindex-fts|api-token|wikilib|wiki-worker|wikidiff|crawllib|crawl-worker|prova|provalib|cercalib|waczlib|waybacklib|wiki-watch|site-watch)\.php$">
         Require all denied
     </FilesMatch>
     <FilesMatch "\.(sh|db|log|sqlite|py)$">

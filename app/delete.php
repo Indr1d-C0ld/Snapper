@@ -23,7 +23,7 @@ $kr = $k->fetch() ?: [];
 $k->closeCursor();
 if (($kr['kind'] ?? '') === 'site' && ($kr['status'] ?? '') === 'running') {
     $_SESSION['flash'] = "Il sito $short è ancora in download: fermalo dalla pagina Siti, poi eliminalo.";
-    header('Location: /snapper/sites.php');
+    header('Location: ' . app_url() . '/sites.php');
     exit;
 }
 
@@ -45,14 +45,14 @@ if (is_dir($root)) {
     if ($safe === false) {
         audit("DELETE rifiutata ip=" . client_ip() . " short=$short (percorso fuori da " . DATA_DIR . ")");
         $_SESSION['flash'] = "Eliminazione di $short annullata: percorso non riconosciuto. Nulla è stato modificato.";
-        header('Location: /snapper/index.php');
+        header('Location: ' . app_url() . '/index.php');
         exit;
     }
     rrmdir($safe);
     if (is_dir($safe)) {
         audit("DELETE fallita ip=" . client_ip() . " short=$short (rimozione su disco incompleta)");
         $_SESSION['flash'] = "Eliminazione di $short non riuscita: file ancora presenti su disco. Snapshot mantenuto in elenco.";
-        header('Location: /snapper/index.php');
+        header('Location: ' . app_url() . '/index.php');
         exit;
     }
 }
@@ -77,7 +77,7 @@ $pdo->commit();
 
 audit("DELETE ip=" . client_ip() . " short=$short");
 $_SESSION['flash'] = "Snapshot $short eliminato.";
-header('Location: /snapper/index.php');
+header('Location: ' . app_url() . '/index.php');
 
 /* ------------------------------------------------------------------ */
 function rrmdir(string $d): void

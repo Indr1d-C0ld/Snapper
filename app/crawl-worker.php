@@ -599,7 +599,7 @@ try {
             $summary = ['kind' => 'site', 'host' => crawl_host($start), 'prev' => $prev, 'cur' => $short,
                 'pages_add' => count($add), 'pages_rem' => count($rem), 'pages_chg' => count($chg), 'res_chg' => $resChg,
                 'examples' => array_slice(array_merge($chg, $add, $rem), 0, 6),
-                'cmp' => '/snapper/sites.php?cmp=' . rawurlencode($prev) . '&b=' . rawurlencode($short)];
+                'cmp' => app_url() . '/sites.php?cmp=' . rawurlencode($prev) . '&b=' . rawurlencode($short)];
             clog("rispetto a $prev: +" . count($add) . ' −' . count($rem) . ' ~' . count($chg) . " pagine, $resChg risorse cambiate");
         }
     }

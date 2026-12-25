@@ -9,9 +9,9 @@ set -Eeuo pipefail
 # installati in /usr/local/bin (es. ots) risultano "non installati".
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 
-APP="/var/www/html/snapper"
-DATA="/srv/snapshots"
-DB="$DATA/snapper.db"
+# shellcheck source=app/percorsi.sh
+. "$(dirname "$(readlink -f "$0")")/percorsi.sh"
+APP="$APPDIR"
 DEST="$DATA/backups"
 TS="$(date +%Y%m%d-%H%M%S)"
 KEEP=30
@@ -23,6 +23,7 @@ log(){ printf '[%s] %s\n' "$(date +'%F %T')" "$*"; }
 # Qualunque fallimento dev'essere RUMOROSO: questo script gira da cron con
 # l'output rediretto su un file, e un'uscita silenziosa e' indistinguibile da
 # "non e' mai partito" — che e' esattamente il problema che si era presentato.
+# shellcheck disable=SC2154
 trap 'rc=$?; log "BACKUP FALLITO alla riga $LINENO (codice $rc)" >&2; exit $rc' ERR
 
 mkdir -p "$DEST"

@@ -356,11 +356,12 @@ class Worker(Base):
         else:
             for n, t in re.findall(r"^    '(\w+)'\s*=>\s*[\"'](.+?)[\"'],$", (APP / "migrate.php").read_text(), re.M):
                 c.execute(f"ALTER TABLE snapshots ADD COLUMN {n} {t}")
-            for t in re.findall(r"CREATE TABLE IF NOT EXISTS api_tokens.*?\n\)", (APP / "migrate.php").read_text(), re.S):
+            for t in re.findall(r"CREATE TABLE IF NOT EXISTS (?!snapshots\b).*?\n\s*\)(?=[;\"'])", (APP / "migrate.php").read_text(), re.S):
                 c.execute(t)
-            i, j = cfg.index("function db(): PDO"), cfg.index("/* ---- Sessione blindata")
+            nucleo = (APP / "nucleo.php").read_text()
+            i, j = nucleo.index("function db(): PDO"), nucleo.index("/* ---- Sessione blindata")
             shim = (REPO / "tests/pdo_shim.php").read_text().replace("<?php", "", 1)
-            cfg = cfg[:i] + shim + "function db() { static $d; return $d ??= new ShimDb(); }\n" + cfg[j:]
+            (cls.app / "nucleo.php").write_text(nucleo[:i] + shim + "function db() { static $d; return $d ??= new ShimDb(); }\n" + nucleo[j:])
         c.commit()
         c.close()
         cls.crea_tsa()
@@ -371,6 +372,10 @@ const PUBLIC_URL = 'https://snapper.example';
 const WAYBACK_URL = '{cls.url}';
 const CRAWL_TEST_ALLOW = ['{cls.host}'];
 """
+        auth = cls.tmp / "auth.php"
+        auth.write_text(subprocess.run(["php", "-r", 'echo "<?php return ", var_export(["user" => "prova", "hash" => password_hash("prova-locale", PASSWORD_BCRYPT, ["cost" => 4])], true), ";";'],
+                                       capture_output=True, text=True, check=True).stdout)
+        cfg = cfg.replace("/etc/snapper/auth.php", str(auth))
         (cls.app / "config.php").write_text(cfg)
         subprocess.run(["php", "-r", 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; cerca_schema(db()); require $argv[1]."/waybacklib.php"; wb_schema(db());', cls.app], check=True)
         # ots finto: conta le marche, senza contattare i calendari
@@ -897,6 +902,135 @@ extendedKeyUsage = critical,timeStamping
         self.assertEqual(c.execute("SELECT scopes, revoked FROM api_tokens WHERE id=?", (i,)).fetchone(), ("capture", None))
         c.close()
 
+    def browser(self, *extra):
+        """Chromium senza il proxy filtrante, che non lascerebbe raggiungere questo computer"""
+        args = cap.chrome_args
+        via = ("--proxy", "--host-resolver")
+        cap.chrome_args = lambda *a: [x for x in args(*a) if not x.startswith(via)][:-1] + ["about:blank"]
+        try:
+            proc, profilo, fr, to = cap.launch(1, os.environ.get("SNAPPER_NO_SANDBOX") == "1")
+        finally:
+            cap.chrome_args = args
+        self.addCleanup(cap.close, proc, profilo, to, fr)
+        cdp = cap.CDP(fr, to)
+        t = cdp.call("Target.createTarget", {"url": "about:blank"}, session=None)["targetId"]
+        s = cdp.call("Target.attachToTarget", {"targetId": t, "flatten": True}, session=None)["sessionId"]
+        def js(x):
+            r = cdp.call("Runtime.evaluate", {"expression": x, "awaitPromise": True, "returnByValue": True}, 60, session=s)
+            self.assertNotIn("exceptionDetails", r, x)
+            return r["result"].get("value")
+        def apri(url):
+            js("window.vecchia = 1")
+            cdp.call("Page.navigate", {"url": url}, session=s)
+            pronta()
+        def pronta():
+            for _ in range(120):
+                if js("!window.vecchia && document.readyState === 'complete'"):
+                    return
+                time.sleep(.1)
+            self.fail("pagina non caricata")
+        cdp.call("Page.enable", session=s)
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source":
+                 "window.rotte = []; addEventListener('securitypolicyviolation', e => rotte.push(e.violatedDirective + ' ' + e.blockedURI + ' ' + e.sourceFile + ':' + e.lineNumber));"
+                 "addEventListener('error', e => rotte.push('errore ' + e.message));"
+                 "window.confirm = d => { window.domanda = d; return false; };"}, session=s)
+        return js, apri, pronta
+
+    def test_interfaccia_protetta(self):
+        """Accesso vero e tutte le pagine in Chromium: nessuna violazione della CSP, conferme e filtri attivi."""
+        self.semina()
+        c = sqlite3.connect(self.db)
+        c.execute("INSERT INTO watches(url,title,last_short) VALUES('https://example.org/','Da tenere','cerca01')")
+        c.commit()
+        c.close()
+        base = self.servi()
+        with urllib.request.urlopen(base + "/login.php") as r:
+            t = r.headers
+        self.assertIn("script-src 'self'", t["Content-Security-Policy"])
+        self.assertNotIn("unsafe", t["Content-Security-Policy"])
+        self.assertEqual((t["X-Content-Type-Options"], t["X-Frame-Options"]), ("nosniff", "DENY"))
+        self.assertIsNone(t["Strict-Transport-Security"])
+        js, apri, pronta = self.browser()
+        apri(base + "/login.php")
+        js("u.value = 'prova'; p.value = 'prova-locale'; window.vecchia = 1; document.forms[0].requestSubmit()")
+        pronta()
+        self.assertIn("Provino", js("document.title.toLowerCase()").replace("provino", "Provino"))
+        for pag in ("index.php?view=sheet", "index.php?view=ledger", "scheda.php?s=cerca01", "watches.php", "sites.php", "wiki.php", "browser.php",
+                    "replay.php?short=cerca01", "verifica.php"):
+            apri(f"{base}/{pag}")
+            self.assertIn("snapper", js("document.title.toLowerCase()"), pag + self.pagina(pag.split("?")[0], dict(urllib.parse.parse_qsl(pag.partition("?")[2])))[-300:])
+            self.assertEqual(js("rotte.join('\\n')"), "", pag)
+            self.assertEqual(js("(document.querySelector('[style],[onclick],[onsubmit],script:not([src]),style') || {outerHTML: ''}).outerHTML"), "", pag)
+            self.assertGreater(js("document.styleSheets.length && document.styleSheets[0].cssRules.length"), 100, pag)
+        # il rifiuto della conferma ferma davvero l'eliminazione
+        apri(base + "/scheda.php?s=cerca01")
+        js("document.querySelector('form[action=\"delete.php\"] button').click()")
+        time.sleep(1)
+        self.assertEqual(js("domanda"), "Eliminare definitivamente cerca01?")
+        self.assertEqual(self.riga("cerca01")["status"], "ready")
+        apri(base + "/watches.php")
+        js("document.querySelector('button[value=del]').click()")
+        time.sleep(.5)
+        self.assertIn("Eliminare il watch", js("domanda"))
+        # filtro rapido e profili del modulo dei siti
+        self.assertEqual(js("flt.value = 'zzz'; flt.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#grid tbody tr').offsetHeight"), 0)
+        apri(base + "/sites.php")
+        self.assertTrue(js("stf.elements.depth.value !== '' && Object.keys(JSON.parse(stf.dataset.profili)).length > 1"))
+
+    def test_hsts(self):
+        # php-cli non mostra le intestazioni: si guarda che cosa verrebbe chiesto a header()
+        prova = lambda conf, https: subprocess.run(
+            ["php", "-r", "namespace P; function header($h) { echo $h, \"\\n\"; } function headers_sent() { return false; } "
+             + conf + " $_SERVER['HTTPS'] = $argv[2]; $s = file_get_contents($argv[1]); $i = strpos($s, 'function intestazioni_sicure'); "
+             "eval('namespace P; ' . substr($s, $i, strpos($s, '\n}\n', $i) + 3 - $i)); intestazioni_sicure();", str(APP / "lib.php"), https],
+            capture_output=True, text=True, check=True).stdout
+        si = "\\define('HSTS_MAX_AGE', 300);"
+        self.assertIn("Strict-Transport-Security: max-age=300\n", prova(si, "on"))
+        self.assertNotIn("Strict", prova(si, "off"))
+        self.assertNotIn("Strict", prova("", "on"))
+
+    def test_altri_percorsi(self):
+        """Indirizzi e cartelle diversi da quelli predefiniti, presi solo da config.php."""
+        d = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+        app = d / "programma"
+        shutil.copytree(self.app, app)
+        cfg = (app / "config.php").read_text().replace("APP_URL        = '/snapper'", "APP_URL        = '/prove'").replace("ARCH_URL       = '/archives'", "ARCH_URL       = '/copie'")
+        self.assertIn("'/copie'", cfg)
+        (app / "config.php").write_text(cfg.replace(f"DATA_DIR       = '{self.data}'", f"DATA_DIR       = '{d}/dati'"))
+        r = self.php("-r", 'require $argv[1]."/config.php"; require $argv[1]."/lib.php"; require $argv[1]."/provalib.php"; layout_head("x"); layout_masthead();'
+                     'echo prova_base(["short"=>"a"]), prova_base(["short"=>"b","kind"=>"vista"]), pv_verify_url(["verify_code"=>"c"]);', app)
+        self.assertEqual(r.stderr, "")
+        for x in ('href="/prove/assets/snapper.css', 'href="/prove/index.php"', "/copie/a/prove/vista.php/bhttps://snapper.example/prove/verifica.php?c=c"):
+            self.assertIn(x, r.stdout)
+        self.assertNotIn("/snapper/", r.stdout)
+        amb = {k: v for k, v in os.environ.items() if not k.startswith("SNAPPER_")}
+        r = subprocess.run(["bash", "-c", '. "$1/percorsi.sh"; echo "$APPDIR|$DATA|$ARCH|$DB"', "x", app], env=amb, capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), f"{app}|{d}/dati|{self.arch}|{d}/dati/snapper.db", r.stderr)
+        (app / "config.php").write_text("<?php")
+        r = subprocess.run(["bash", "-c", '. "$1/percorsi.sh"; echo arrivato', "x", app], env=amb, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_configurazione_di_prima(self):
+        """Una config.php con dentro le funzioni funziona ancora, e si riduce senza cambiare valori."""
+        d = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+        shutil.copy(APP / "nucleo.php", d)
+        n = (APP / "nucleo.php").read_text()
+        valori = (self.app / "config.php").read_text().split("require __DIR__")[0].replace("const APP_URL ", "// const APP_URL ")
+        f = d / "config.php"
+        f.write_text(valori + n[n.index("/* ---- Segreti"):])
+        corta = lambda: self.php(REPO / "deploy/accorcia-config.php", f)
+        r = corta()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("function", r.stdout)
+        self.assertTrue(r.stdout.endswith("require __DIR__ . '/nucleo.php';\n"))
+        prima = f.read_text()
+        f.write_text(prima + "\nfunction mia() {}\n")
+        r = corta()
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("mia", r.stderr)
+        f.write_text(prima.replace("$auth['user'] ?? 'admin'", "'altro'"))      # credenziali scritte nel file
+        self.assertEqual(corta().returncode, 1)
+
     def test_estensione(self):
         """L'estensione vera, in Chromium, dalla pagina aperta alla prova conclusa."""
         base, tok = self.servi(), self.token("chromium")
@@ -931,6 +1065,10 @@ extendedKeyUsage = critical,timeStamping
             r = cdp.call("Runtime.evaluate", {"expression": x, "awaitPromise": True, "returnByValue": True}, tempo, session=sessione)
             self.assertNotIn("exceptionDetails", r, x)
             return r["result"].get("value")
+        for _ in range(60):                 # il processo c'e' prima che sfondo.js sia stato eseguito
+            if js("typeof leggiCodice") == "function":
+                break
+            time.sleep(.25)
         self.assertIn("HTTPS", js("(async()=>{try{leggiCodice('http://casa.example/snapper#snp_'+'0'.repeat(64))}catch(e){return e.message}})()"))
         self.assertEqual(js(f"azioni.collega({{codice:'{base}#{tok}'}}).then(r=>r.nome)"), "chromium")
         url = self.url + "/riservata"

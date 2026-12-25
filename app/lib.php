@@ -335,7 +335,58 @@ function bearer_token(): ?string
  */
 function prova_base(array $r): string
 {
-    return (($r['kind'] ?? 'page') === 'vista' ? '/snapper/vista.php/' : '/archives/') . rawurlencode((string)$r['short']);
+    return (($r['kind'] ?? 'page') === 'vista' ? app_url() . '/vista.php/' : arch_url() . '/') . rawurlencode((string)$r['short']);
+}
+
+/* ---- Indirizzi --------------------------------------------------------- */
+
+/** percorso dell'applicazione e degli archivi sul sito, senza barra finale */
+function app_url(): string
+{
+    return defined('APP_URL') ? rtrim((string)constant('APP_URL'), '/') : '/snapper';
+}
+
+function arch_url(): string
+{
+    return defined('ARCH_URL') ? rtrim((string)constant('ARCH_URL'), '/') : '/archives';
+}
+
+/** file di assets/, con la data nell'indirizzo: dopo un aggiornamento il browser non usa quello vecchio */
+function asset_url(string $f): string
+{
+    return h(app_url() . "/assets/$f?v=" . (int)@filemtime(__DIR__ . "/assets/$f"));
+}
+
+function asset_js(string $f): string
+{
+    return '<script src="' . asset_url($f) . '"></script>';
+}
+
+/* ---- Intestazioni di sicurezza ------------------------------------------ */
+
+/**
+ * Le pagine di Snapper caricano solo file propri: niente script o stili in linea,
+ * quindi un testo ostile sfuggito a h() non diventa codice. I riquadri servono al
+ * visore WARC, che ha una politica sua per il contenuto archiviato.
+ */
+function intestazioni_sicure(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+        . "frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Cross-Origin-Opener-Policy: same-origin');
+    header('Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()');
+    // solo se config.php lo chiede: vale per l'intero nome host e non si annulla a distanza
+    $hsts = defined('HSTS_MAX_AGE') ? (int)constant('HSTS_MAX_AGE') : 0;
+    if ($hsts > 0 && in_array(strtolower((string)($_SERVER['HTTPS'] ?? '')), ['on', '1'], true)) {
+        header("Strict-Transport-Security: max-age=$hsts");
+    }
 }
 
 /* ---- Presentazione ------------------------------------------------- */
@@ -402,7 +453,10 @@ function vivo_html(array $r): string
 
 function layout_head(string $title): void
 {
+    intestazioni_sicure();
     $t = h($title);
+    $css = asset_url('snapper.css');
+    $js = asset_js('comune.js');
     echo <<<HTML
 <!doctype html>
 <html lang="it">
@@ -412,7 +466,8 @@ function layout_head(string $title): void
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>$t</title>
-<link rel="stylesheet" href="/snapper/assets/snapper.css">
+<link rel="stylesheet" href="$css">
+$js
 </head>
 <body>
 HTML;
@@ -422,12 +477,13 @@ function layout_masthead(string $active = ''): void
 {
     $tab = fn(string $key, string $href, string $label) =>
         '<a class="tab' . ($active === $key ? ' tab-on' : '') . '" href="' . $href . '">' . $label . '</a>';
-    $nav = $tab('sheet', '/snapper/index.php', 'Provino')
-         . $tab('watch', '/snapper/watches.php', 'Watch')
-         . $tab('sites', '/snapper/sites.php', 'Siti')
-         . $tab('wiki', '/snapper/wiki.php', 'Wikipedia')
-         . $tab('browser', '/snapper/browser.php', 'Estensione')
-         . '<a class="tab" href="/snapper/logout.php">Esci</a>';
+    $u = h(app_url());
+    $nav = $tab('sheet', "$u/index.php", 'Provino')
+         . $tab('watch', "$u/watches.php", 'Watch')
+         . $tab('sites', "$u/sites.php", 'Siti')
+         . $tab('wiki', "$u/wiki.php", 'Wikipedia')
+         . $tab('browser', "$u/browser.php", 'Estensione')
+         . '<a class="tab" href="' . $u . '/logout.php">Esci</a>';
     echo <<<HTML
 <header class="masthead">
   <div class="brand">

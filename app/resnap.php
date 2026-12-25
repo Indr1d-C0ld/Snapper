@@ -5,7 +5,7 @@ require __DIR__ . '/lib.php';
 require_login();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /snapper/index.php');
+    header('Location: ' . app_url() . '/index.php');
     exit;
 }
 csrf_check();
@@ -31,13 +31,13 @@ if (in_array($row['kind'] ?? 'page', ['wiki', 'wikiexport'], true)) {
     $w->execute([$short]);
     $wp = (int)($w->fetch()['wiki_page'] ?? 0);
     $_SESSION['flash'] = 'Le prove di Wikipedia non si ri-catturano: le nuove revisioni si acquisiscono dal dossier della voce.';
-    header('Location: /snapper/wiki.php' . ($wp ? "?page=$wp" : ''));
+    header('Location: ' . app_url() . '/wiki.php' . ($wp ? "?page=$wp" : ''));
     exit;
 }
 
 if (($row['kind'] ?? 'page') === 'vista') {
     $_SESSION['flash'] = 'Questa pagina è arrivata dal tuo browser: per una nuova versione riaprila lì e usa l\'estensione.';
-    header('Location: /snapper/scheda.php?s=' . rawurlencode($short));
+    header('Location: ' . app_url() . '/scheda.php?s=' . rawurlencode($short));
     exit;
 }
 
@@ -50,12 +50,12 @@ if ($ok && ($row['kind'] ?? 'page') === 'site') {
     [$new, $started] = site_enqueue($pdo, (string)$row['url'], $opt, 'web', $row['parent_short'] ?: $short);
     audit("RESNAP site ip=" . client_ip() . " from=$short new=$new");
     $_SESSION['flash'] = ($started ? 'Nuovo download del sito avviato' : 'Nuovo download del sito in coda') . " ($new), con le stesse opzioni.";
-    header('Location: /snapper/sites.php');
+    header('Location: ' . app_url() . '/sites.php');
     exit;
 }
 if (!$ok) {
     $_SESSION['flash'] = "Ri-cattura annullata: $reason";
-    header('Location: /snapper/index.php');
+    header('Location: ' . app_url() . '/index.php');
     exit;
 }
 
@@ -66,4 +66,4 @@ $_SESSION['flash'] = $started
     : "Nuova versione in coda ($new).";
 
 audit("RESNAP ip=" . client_ip() . " from=$short new=$new");
-header('Location: /snapper/index.php');
+header('Location: ' . app_url() . '/index.php');

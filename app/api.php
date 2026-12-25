@@ -91,7 +91,7 @@ function snapshot_view(array $r): array
         'note'         => $r['note'] ?? null,
         'rfc3161_at'   => $r['rfc3161_at'] ?? null,
         'sealed_at'    => $r['sealed_at'] ?? null,
-        'verify'       => empty($r['verify_code']) ? null : '/snapper/verifica.php?c=' . $r['verify_code'],
+        'verify'       => empty($r['verify_code']) ? null : app_url() . '/verifica.php?c=' . $r['verify_code'],
         'summary'      => !empty($r['summary']) ? json_decode((string)$r['summary'], true) : null,
         'capture_ms'   => isset($r['capture_ms']) ? (int)$r['capture_ms'] : null,
         'created_at'   => $r['ts'] ?? null,

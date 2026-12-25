@@ -279,7 +279,7 @@ function pv_completa(string $short, bool $nuovoCodice = false): void
 
 function pv_verify_url(array $row): string
 {
-    return empty($row['verify_code']) ? '' : pv_public_url() . '/snapper/verifica.php?c=' . $row['verify_code'];
+    return empty($row['verify_code']) ? '' : pv_public_url() . app_url() . '/verifica.php?c=' . $row['verify_code'];
 }
 
 /** Aggiunge alla scheda statica i collegamenti ai nuovi file (rilanciabile). */

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/config.php';
+require __DIR__ . '/lib.php';
 boot_session();
 
 $_SESSION = [];
@@ -16,4 +17,4 @@ if (ini_get('session.use_cookies')) {
     ]);
 }
 session_destroy();
-header('Location: /snapper/login.php');
+header('Location: ' . app_url() . '/login.php');

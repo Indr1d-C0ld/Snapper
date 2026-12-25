@@ -19,11 +19,10 @@
 set -Eeuo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="/var/www/html/snapper"
+APP="${SNAPPER_APP:-/var/www/html/snapper}"
 ENVF="/etc/snapper/bot.env"
 OPT="/opt/snapper-bot"
 UNIT="/etc/systemd/system/snapper-bot.service"
-API="http://127.0.0.1/snapper/api.php"
 TG="${TELEGRAM_API_BASE:-https://api.telegram.org}"   # variabile solo per i collaudi
 
 c_ok(){   printf '\033[32m%s\033[0m\n' "$*"; }
@@ -41,6 +40,8 @@ done
   || die "API non installata in $APP: installa prima api.php e api-token.php (deploy.sh --with-apache)"
 grep -q 'api.php' /etc/apache2/conf-available/snapper-archives.conf 2>/dev/null \
   || die "La conf Apache non limita ancora api.php al loopback: aggiorna snapper-archives.conf (deploy.sh --with-apache)"
+
+API="${SNAPPER_API:-http://127.0.0.1$(cd / && sudo -u www-data php -r 'require $argv[1]; echo defined("APP_URL") ? APP_URL : "/snapper";' "$APP/config.php")/api.php}"
 
 # chiamata a Telegram con l'URL (che contiene il token) letto da stdin
 tg(){ # tg <metodo> [json]

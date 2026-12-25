@@ -39,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         audit('ESTENSIONE scollegata ip=' . client_ip() . ' id=' . (int)($_POST['id'] ?? 0));
         $_SESSION['flash'] = $s->rowCount() ? 'Browser scollegato: da adesso non può più inviare nulla.' : 'Collegamento non trovato.';
     }
-    header('Location: /snapper/browser.php');
+    header('Location: ' . app_url() . '/browser.php');
     exit;
 }
 
@@ -83,7 +83,7 @@ layout_masthead('browser');
     <?php foreach ($righe as $r): ?>
       <tr><td><b><?= h($r['name']) ?></b></td><td class="nowrap"><?= h(ts_local($r['created'])) ?></td>
         <td class="nowrap"><?= $r['last_used'] ? h(ts_local($r['last_used'])) : 'mai' ?></td>
-        <td><form method="post" onsubmit="return confirm('Scollegare <?= h($r['name']) ?>?')">
+        <td><form method="post" data-conferma="Scollegare <?= h($r['name']) ?>?">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="a" value="scollega"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
           <button type="submit" class="danger">Scollega</button></form></td></tr>
     <?php endforeach; ?>
@@ -105,12 +105,5 @@ layout_masthead('browser');
   </ul>
 </div>
 </div>
-<script>
-document.getElementById('copia')?.addEventListener('click', async function () {
-  const c = document.getElementById('codice');
-  c.select();
-  try { await navigator.clipboard.writeText(c.value); this.textContent = 'Copiato'; } catch (e) { document.execCommand('copy'); }
-});
-</script>
 <?php
 layout_foot();

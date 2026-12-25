@@ -14,10 +14,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Sintassi
         run: |
-          for f in app/*.php tests/*.php; do php -l "$f"; done
-          for f in estensione/*.js; do node --check "$f"; done
+          for f in app/*.php deploy/*.php tests/*.php; do php -l "$f"; done
+          for f in estensione/*.js app/assets/*.js; do node --check "$f"; done
           python3 -m compileall -q app bot tests
-          shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/*.sh tests/*.sh
+          shellcheck -x -S warning app/*.sh deploy/*.sh tests/*.sh
       - name: Test
         # come in esercizio: utente senza privilegi e sandbox attiva
         run: |
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        prima: ['4665eeb', 'ca92ac0', '5ff2a45', 'be6d363']      # senza e con il browser isolato, con il verbale, con le schede
+        prima: ['4665eeb', 'ca92ac0', '5ff2a45', 'be6d363', 'adfb4e5', 'percorsi']      # senza e con il browser isolato, con il verbale, con le schede, con l'estensione; installazione nuova con altri percorsi
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -48,4 +48,6 @@ jobs:
           docker run -d --name prova --privileged --cgroupns=private --tmpfs /run -v "$PWD:/repo:ro" snapper-prova
           sleep 8
       - name: Aggiornamento e ritorno indietro
-        run: docker exec prova bash /repo/tests/prova-aggiornamento.sh ${{ matrix.prima }}
+        run: |
+          if [ "${{ matrix.prima }}" = percorsi ]; then docker exec prova bash /repo/tests/prova-percorsi.sh
+          else docker exec prova bash /repo/tests/prova-aggiornamento.sh ${{ matrix.prima }}; fi

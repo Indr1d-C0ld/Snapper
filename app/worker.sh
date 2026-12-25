@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# /var/www/html/snapper/worker.sh
 # Cattura di una pagina. capture.py apre la pagina viva in una sola sessione di
 # Chromium (PNG, PDF, testo, DOM, WARC); wget e monolith aggiungono le copie
 # navigabili. Poi diff visivo, giudizio di qualita', SHA256SUMS su tutti i file,
@@ -18,14 +17,11 @@ case "$SHORT" in
   *[!A-Za-z0-9]*|"") echo "short non valido: $SHORT" >&2; exit 2 ;;
 esac
 
-# Le variabili SNAPPER_* servono solo ai test: in produzione valgono i predefiniti.
-DATA="${SNAPPER_DATA:-/srv/snapshots}"
+# shellcheck source=app/percorsi.sh
+. "$(dirname "$(readlink -f "$0")")/percorsi.sh"
 ROOT="$DATA/${SHORT}"
-ARCH="${SNAPPER_ARCH:-/var/www/html/archives}"
 LOG="$DATA/worker.log"
-APPDIR="${SNAPPER_APP:-/var/www/html/snapper}"
 DBHELP="$APPDIR/worker-db.php"
-PHP="$(command -v php || echo /usr/bin/php)"
 
 # HOME dedicata: evita errori .pki/nssdb e sporca-cache di Chromium
 export HOME="$ROOT/.home"

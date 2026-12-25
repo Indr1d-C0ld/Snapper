@@ -6,7 +6,7 @@ require __DIR__ . '/cercalib.php';
 require_login();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /snapper/index.php');
+    header('Location: ' . app_url() . '/index.php');
     exit;
 }
 csrf_check();
@@ -21,7 +21,7 @@ $every = max(1, min(720, (int)($_POST['every_hours'] ?? 24)));
 if (!$ok) {
     audit('SAVE reject ip=' . client_ip() . " url=" . substr($url, 0, 200) . " :: $reason");
     $_SESSION['flash'] = "URL rifiutato: $reason";
-    header('Location: /snapper/index.php');
+    header('Location: ' . app_url() . '/index.php');
     exit;
 }
 
@@ -47,4 +47,4 @@ $_SESSION['flash'] = $started
     : "In coda ($short): worker occupati, partirà a breve.";
 
 audit("SAVE ok ip=" . client_ip() . " short=$short host=$host watch=" . ($watch ? '1' : '0'));
-header('Location: /snapper/index.php');
+header('Location: ' . app_url() . '/index.php');

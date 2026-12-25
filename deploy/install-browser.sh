@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Installa il browser di cattura isolato di Snapper e lo collauda.
 #   sudo bash deploy/install-browser.sh            installa
+#   sudo SNAPPER_APP=/percorso/snapper bash deploy/install-browser.sh     altra cartella
 #   sudo bash deploy/install-browser.sh --remove   toglie (Snapper torna al browser locale)
 set -Eeuo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Esegui come root: sudo bash $0"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP=/var/www/html/snapper
+APP="${SNAPPER_APP:-/var/www/html/snapper}"
 UNITS=/etc/systemd/system
 
 remove(){
@@ -20,7 +21,19 @@ if [ "${1:-}" = "--remove" ]; then remove; echo "Servizio rimosso."; exit 0; fi
 [ -f "$APP/capture.py" ] || { echo "Manca $APP/capture.py: aggiorna prima l'applicazione."; exit 1; }
 command -v chromium >/dev/null || { echo "Chromium assente."; exit 1; }
 
-install -m 644 "$HERE/snapper-browser.socket" "$HERE/snapper-browser@.service" "$UNITS/"
+[[ "$APP" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "Percorso non utilizzabile: $APP"; exit 1; }
+APP="$(readlink -f "$APP")"
+DATA=""
+if [ -f "$APP/config.php" ]; then DATA="$(cd / && runuser -u www-data -- php -r 'require $argv[1]; echo realpath(DATA_DIR) ?: DATA_DIR;' "$APP/config.php")"; fi
+install -m 644 "$HERE/snapper-browser.socket" "$UNITS/"
+# l'unita' nasconde /var/www e /srv: con altri percorsi si nascondono anche quelli
+NASCOSTI=""
+case "$APP" in /var/www/*) ;; *) NASCOSTI="TemporaryFileSystem=$APP:ro" ;; esac
+[[ "$DATA" =~ ^/[A-Za-z0-9._/-]+$ && "$DATA" != /srv/* ]] && NASCOSTI="$NASCOSTI"$'\n'"InaccessiblePaths=-$DATA"
+U="$(<"$HERE/snapper-browser@.service")"
+U="${U//\/var\/www\/html\/snapper/$APP}"
+printf '%s\n' "${U/BindReadOnlyPaths=/${NASCOSTI:+$NASCOSTI$'\n'}BindReadOnlyPaths=}" > "$UNITS/snapper-browser@.service"
+chmod 644 "$UNITS/snapper-browser@.service"
 echo 'd /run/snapper-proxy 0711 www-data www-data -' > /etc/tmpfiles.d/snapper-proxy.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/snapper-proxy.conf
 systemctl daemon-reload

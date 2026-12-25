@@ -13,10 +13,7 @@ require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 require __DIR__ . '/provalib.php';
 
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-header('X-Content-Type-Options: nosniff');
-header('Referrer-Policy: no-referrer');
-header('X-Robots-Tag: noindex, nofollow');
+intestazioni_sicure();
 header('Cache-Control: no-store');
 
 $code = strtolower(trim((string)($_GET['c'] ?? '')));
@@ -113,6 +110,6 @@ layout_head('Snapper — verifica di una prova');
     </ul>
   </div>
 </div>
-<script src="/snapper/assets/verifica.js"></script>
+<?= asset_js('verifica.js') ?>
 <?php
 layout_foot();

@@ -31,4 +31,4 @@ if ($f->rowCount() === 0) {
     cerca_indicizza($pdo, $short, '');              // cattura fallita o in corso: non e' ancora nell'indice
 }
 $_SESSION['flash'] = 'Etichette e nota salvate.';
-header('Location: /snapper/scheda.php?s=' . rawurlencode($short));
+header('Location: ' . app_url() . '/scheda.php?s=' . rawurlencode($short));

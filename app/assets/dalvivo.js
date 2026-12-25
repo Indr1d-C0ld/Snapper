@@ -36,7 +36,7 @@
     if (!el.length) return;
     try {
       const codici = [...new Set(el.map(x => x.dataset.vivo))].slice(0, 60);
-      const r = await fetch('/snapper/stato.php?s=' + codici.join(','), { credentials: 'same-origin' });
+      const r = await fetch('stato.php?s=' + codici.join(','), { credentials: 'same-origin' });
       if (!r.ok || r.redirected) throw new Error();
       const { prove } = await r.json();
       const finite = [];

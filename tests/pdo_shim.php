@@ -4,9 +4,12 @@ class ShimSt implements IteratorAggregate
 {
     private array $r = [];
     private int $n = 0;
+    private array $b = [];
     public function __construct(private string $sql) {}
+    public function bindValue(int|string $k, mixed $v): bool { $this->b[is_int($k) ? $k - 1 : ltrim($k, ':')] = $v; return true; }
     public function execute(?array $p = null): bool
     {
+        $p ??= $this->b;
         $h = proc_open(['python3', '-I', '-c', 'import sqlite3,sys,json
 q=json.load(sys.stdin); c=sqlite3.connect(q["db"],timeout=10); c.row_factory=sqlite3.Row
 x=c.execute(q["sql"],q["p"]); r=[dict(i) for i in x.fetchall()]; c.commit(); print(json.dumps([r,x.rowcount]))'],

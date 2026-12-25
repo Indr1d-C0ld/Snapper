@@ -167,7 +167,7 @@ function wk_archived_target(string $lang, string $title): ?string
         $s->execute([$lang, $title]);
         $r = $s->fetch();
         $s->closeCursor();
-        $LINK_CACHE[$k] = $r ? '/archives/' . rawurlencode($r['short']) . '/rev/' . (int)$r['revid'] . '/' : null;
+        $LINK_CACHE[$k] = $r ? arch_url() . '/' . rawurlencode($r['short']) . '/rev/' . (int)$r['revid'] . '/' : null;
     }
     return $LINK_CACHE[$k];
 }
@@ -832,7 +832,7 @@ try {
         . '<div class="snp-chips"><a href="SHA256SUMS">SHA256SUMS</a>'
         . ($otsStatus === 'stamped' ? '<a href="SHA256SUMS.ots">SHA256SUMS.ots</a>' : '')
         . '<a href="bundle.zip">Bundle ZIP</a><a href="text.txt">Testo</a>'
-        . '<a href="/snapper/wiki.php?page=' . (int)$job['id'] . '">Dossier della voce</a></div>'
+        . '<a href="' . h(app_url()) . '/wiki.php?page=' . (int)$job['id'] . '">Dossier della voce</a></div>'
         . '</div></body></html>';
     file_put_contents("$root/index.html", $index);
 
@@ -895,7 +895,7 @@ try {
                     'sec_add' => array_slice($sx['sections']['add'], 0, 8), 'sec_rem' => array_slice($sx['sections']['rem'], 0, 8),
                     'maint_add' => $sx['templates']['maint_add'], 'maint_rem' => $sx['templates']['maint_rem'],
                     'infobox' => count($sx['infobox']['chg']) + count($sx['infobox']['add']) + count($sx['infobox']['rem']),
-                    'cmp' => '/snapper/wikicmp.php?page=' . (int)$job['id'] . '&a=' . (int)$jm['prev'] . '&b=' . (int)$cur['revid']];
+                    'cmp' => app_url() . '/wikicmp.php?page=' . (int)$job['id'] . '&a=' . (int)$jm['prev'] . '&b=' . (int)$cur['revid']];
             }
         } catch (Throwable $ex) {
             wlog('riepilogo non calcolato: ' . $ex->getMessage());

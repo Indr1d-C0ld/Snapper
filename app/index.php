@@ -61,15 +61,14 @@ layout_masthead('sheet');
       <input id="title" type="text" name="title" placeholder="Etichetta da mostrare nel provino">
       <label for="tags">Etichette (opzionali)</label>
       <input id="tags" type="text" name="tags" maxlength="900" placeholder="clima, comune di roma">
-      <label style="display:flex;gap:.4rem;align-items:center;font-weight:400">
-        <input type="checkbox" name="watch" value="1" style="width:auto">
+      <label class="riga">
+        <input type="checkbox" name="watch" value="1">
         Osserva e ri-cattura ogni
-        <input type="text" name="every_hours" value="24" inputmode="numeric"
-               style="width:4rem;display:inline-block"> ore
+        <input type="text" name="every_hours" value="24" inputmode="numeric" class="ore"> ore
       </label>
       <button type="submit">Sviluppa</button>
       <span class="hint">Genera: copia statica, pagina in 1 file, PNG a piena pagina, PDF,
-        TXT, WARC, ZIP, <code>SHA256SUMS</code> e verbale. Permalink in <code>/archives/&lt;short&gt;/</code>.</span>
+        TXT, WARC, ZIP, <code>SHA256SUMS</code> e verbale. Permalink in <code><?= h(arch_url()) ?>/&lt;short&gt;/</code>.</span>
     </form>
   </div>
 
@@ -178,7 +177,7 @@ layout_masthead('sheet');
         <?php if (in_array($st, ['pending', 'running'], true)) echo vivo_html($r); ?>
         <?php if (($es = cerca_estratto($r['estratto'] ?? '')) !== ''): ?><span class="estr"><?= $es ?></span><?php endif; ?>
         <?php if (!empty($r['tags'])): ?><span class="chips"><?php foreach (explode(',', $r['tags']) as $t): ?><a class="chip et" href="<?= h(etichetta_url($t)) ?>"><?= h($t) ?></a><?php endforeach; ?></span><?php endif; ?>
-        <?php if (!empty($r['status_msg'])): ?><span class="ttl" style="color:var(--fog)"><?= h($r['status_msg']) ?></span><?php endif; ?>
+        <?php if (!empty($r['status_msg'])): ?><span class="ttl guasto"><?= h($r['status_msg']) ?></span><?php endif; ?>
       </figcaption>
 
       <div class="ops">
@@ -208,14 +207,14 @@ layout_masthead('sheet');
         <?php if (!empty($r['verify_code'])): ?><a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">Verifica</a><?php endif; ?>
         <span class="spring"></span>
         <?php if (($r['kind'] ?? 'page') !== 'vista'): ?>
-        <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
+        <form action="resnap.php" method="post" data-conferma="Ri-catturare ora come nuova versione?">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
           <input type="hidden" name="short" value="<?= h($short) ?>">
           <button type="submit" title="Nuova versione">Ri-cattura</button>
         </form>
         <?php endif; ?>
         <?php endif; ?>
-        <form action="delete.php" method="post" onsubmit="return confirm('Eliminare definitivamente <?= h($short) ?>?')">
+        <form action="delete.php" method="post" data-conferma="Eliminare definitivamente <?= h($short) ?>?">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
           <input type="hidden" name="short" value="<?= h($short) ?>">
           <button type="submit" class="danger">Elimina</button>
@@ -264,7 +263,7 @@ layout_masthead('sheet');
         <td class="nowrap col-sec"><?= h((string)($r['http_status'] ?? '')) ?></td>
         <td class="nowrap"><?= status_stamp($st, $r['quality'] ?? null) ?>
           <?php if (in_array($st, ['pending', 'running'], true)) echo vivo_html($r); ?>
-          <?php if (!empty($r['status_msg'])): ?><br><span class="u" style="color:var(--fog)"><?= h($r['status_msg']) ?></span><?php endif; ?>
+          <?php if (!empty($r['status_msg'])): ?><br><span class="u guasto"><?= h($r['status_msg']) ?></span><?php endif; ?>
         </td>
         <td class="dl">
           <a href="<?= $base ?>/" target="_blank" rel="noopener">archivio</a><br>
@@ -285,15 +284,15 @@ layout_masthead('sheet');
         </td>
         <td class="nowrap">
           <?php if (!$isWiki && ($r['kind'] ?? 'page') !== 'vista'): ?>
-          <form action="resnap.php" method="post" style="display:inline"
-                onsubmit="return confirm('Ri-catturare ora?')">
+          <form action="resnap.php" method="post" class="st-inline"
+                data-conferma="Ri-catturare ora?">
             <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
             <input type="hidden" name="short" value="<?= h($short) ?>">
             <button type="submit">Ri-cattura</button>
           </form>
           <?php endif; ?>
-          <form action="delete.php" method="post" style="display:inline"
-                onsubmit="return confirm('Eliminare <?= h($short) ?>?')">
+          <form action="delete.php" method="post" class="st-inline"
+                data-conferma="Eliminare <?= h($short) ?>?">
             <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
             <input type="hidden" name="short" value="<?= h($short) ?>">
             <button type="submit" class="danger">Elimina</button>
@@ -316,18 +315,6 @@ layout_masthead('sheet');
 
 </div>
 
-<script src="/snapper/assets/dalvivo.js"></script>
-<script>
-// filtro rapido lato client (nasconde righe/fotogrammi non corrispondenti)
-(function () {
-  const flt = document.getElementById('flt');
-  flt.addEventListener('input', function (e) {
-    const q = e.target.value.toLowerCase();
-    document.querySelectorAll('#grid [data-text]').forEach(function (el) {
-      el.style.display = el.dataset.text.toLowerCase().includes(q) ? '' : 'none';
-    });
-  });
-})();
-</script>
+<?= asset_js('dalvivo.js') ?>
 <?php
 layout_foot();

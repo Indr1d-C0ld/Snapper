@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# /var/www/html/snapper/snapper-perms.sh
 # Controllo e ripristino permessi/ownership per Snapper (Apache + PHP + SQLite).
 # Dry-run di default. Usa --fix per applicare. Usa --verbose per dettagli.
 
@@ -25,10 +24,9 @@ need_root(){
 }
 
 WEBUSER="www-data"; WEBGROUP="www-data"
-APP="/var/www/html/snapper"
-ARCH="/var/www/html/archives"
-DATA="/srv/snapshots"
-DB="$DATA/snapper.db"
+# shellcheck source=app/percorsi.sh
+. "$(dirname "$(readlink -f "$0")")/percorsi.sh"
+APP="$APPDIR"
 LOGF="$DATA/worker.log"
 AUTHLOG="$DATA/auth.log"
 RLDIR="$DATA/ratelimit"

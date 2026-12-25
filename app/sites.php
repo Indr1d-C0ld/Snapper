@@ -240,7 +240,7 @@ if (isset($_GET['est'])) {
       </form>
     <?php endif;
     echo '</div>';
-    st_poll_script();
+    echo asset_js('siti.js');
     layout_foot();
     exit;
 }
@@ -278,7 +278,7 @@ if (isset($_GET['cmp'], $_GET['b'])) {
     foreach (array_intersect_key($pb, $pa) as $u => $r) {
         if (($pa[$u]['text_hash'] ?? $pa[$u]['sha256']) !== ($r['text_hash'] ?? $r['sha256'])) $chg[$u] = $r;
     }
-    $link = fn(string $sh, ?string $local) => $local ? '/archives/' . rawurlencode($sh) . '/' . implode('/', array_map('rawurlencode', explode('/', $local))) : null;
+    $link = fn(string $sh, ?string $local) => $local ? arch_url() . '/' . rawurlencode($sh) . '/' . implode('/', array_map('rawurlencode', explode('/', $local))) : null;
     $self = fn(array $ov = []) => 'sites.php?' . http_build_query(array_merge(['cmp' => $sa, 'b' => $sb], $ov));
     ?>
     <div class="wk-head">
@@ -346,7 +346,7 @@ if (isset($_GET['site'])) {
         exit;
     }
     $o = crawl_options(json_decode((string)$snap['options'], true) ?: []);
-    $base = '/archives/' . rawurlencode($short);
+    $base = arch_url() . '/' . rawurlencode($short);
     $q = trim((string)($_GET['q'] ?? ''));
     $page = max(1, (int)($_GET['p'] ?? 1));
     $types = [];
@@ -477,7 +477,7 @@ if (isset($_GET['site'])) {
       <?php endif; ?>
     <?php endif;
     echo '</div>';
-    st_poll_script();
+    echo asset_js('siti.js');
     layout_foot();
     exit;
 }
@@ -491,7 +491,7 @@ $d = crawl_defaults();
 ?>
 <div class="panel st-form">
   <h2>Scarica un sito</h2>
-  <form method="post" action="sites.php" autocomplete="off" id="stf">
+  <form method="post" action="sites.php" autocomplete="off" id="stf" data-profili="<?= h(json_encode(array_map(fn($p) => $p['o'], $presets), JSON_UNESCAPED_SLASHES)) ?>">
     <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
     <label for="url">Indirizzo di partenza</label>
     <input id="url" type="url" name="url" placeholder="https://esempio.org/documentazione/" required>
@@ -589,11 +589,11 @@ $d = crawl_defaults();
         <td class="num"><?= $r['status'] === 'ready' ? h(human_size((int)$r['size_bytes'])) : '' ?></td>
         <td class="nowrap">
           <?php if ($live): ?>
-            <form method="post" action="sites.php" class="st-inline" onsubmit="return confirm('Interrompere il download? Quanto già scaricato resta e viene sigillato.')">
+            <form method="post" action="sites.php" class="st-inline" data-conferma="Interrompere il download? Quanto già scaricato resta e viene sigillato.">
               <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="act" value="cancel"><input type="hidden" name="short" value="<?= h($sh) ?>">
               <button type="submit" class="danger">Interrompi</button></form>
           <?php elseif ($r['status'] === 'ready'): ?>
-            <a class="u" href="/archives/<?= h(rawurlencode($sh)) ?>/" target="_blank" rel="noopener">apri</a>
+            <a class="u" href="<?= h(arch_url()) ?>/<?= h(rawurlencode($sh)) ?>/" target="_blank" rel="noopener">apri</a>
           <?php endif; ?>
         </td>
       </tr>
@@ -601,30 +601,8 @@ $d = crawl_defaults();
     </tbody></table></div>
 <?php endif; ?>
 </div>
-<script>
-(function () {
-  // le opzioni avanzate valgono solo se aperte; il profilo scelto le precompila
-  var presets = <?= json_encode(array_map(fn($p) => $p['o'], $presets), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
-  var f = document.getElementById('stf'), adv = document.getElementById('adv'), flag = document.getElementById('advflag');
-  function fill(o) {
-    f.querySelectorAll('input[name=scope]').forEach(function (x) { x.checked = x.value === o.scope; });
-    f.querySelectorAll('input[name=external]').forEach(function (x) { x.checked = x.value === o.external; });
-    ['depth', 'pages', 'mb', 'minutes', 'delay', 'rate'].forEach(function (k) { f.elements[k].value = o[k]; });
-    f.elements.include.value = o.include.join('\n'); f.elements.exclude.value = o.exclude.join('\n');
-    f.elements.accept_re.value = o.accept_re; f.elements.reject_re.value = o.reject_re;
-    f.elements.traps.checked = !!o.traps; f.elements.robots.checked = !!o.robots;
-    f.elements.js.checked = !!o.js; f.elements.js_wait.value = o.js_wait;
-    f.querySelectorAll('input[name="types[]"]').forEach(function (x) { x.checked = o.types.indexOf(x.value) >= 0; });
-  }
-  f.querySelectorAll('input[name=preset]').forEach(function (r) {
-    r.addEventListener('change', function () { fill(presets[r.value]); });
-  });
-  fill(presets[f.querySelector('input[name=preset]:checked').value]);
-  adv.addEventListener('toggle', function () { flag.value = adv.open ? '1' : ''; });
-})();
-</script>
 <?php
-st_poll_script();
+echo asset_js('siti.js');
 layout_foot();
 
 /* ---- aiuti di presentazione ---------------------------------------------- */
@@ -635,45 +613,4 @@ function st_progress_text(array $p): string
     return h($phase) . ' · <b>' . (int)($p['pages'] ?? 0) . '</b> pagine · ' . (int)($p['files'] ?? 0) . ' file · '
         . h(human_size((int)($p['bytes'] ?? 0))) . ' · ' . (int)($p['queue'] ?? 0) . ' in coda'
         . (!empty($p['errors']) ? ' · ' . (int)$p['errors'] . ' errori' : '');
-}
-
-function st_poll_script(): void
-{
-    ?>
-    <script>
-    (function () {
-      var live = document.querySelectorAll('.st-live');
-      if (!live.length) return;
-      function fmt(b) { var u = ['B', 'KB', 'MB', 'GB'], i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; }
-      var timer = setInterval(function () {
-        fetch('sites.php?progress=1', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {
-          var done = false;
-          live.forEach(function (el) {
-            if (el.dataset.short) {
-              var s = j.sites[el.dataset.short], out = el.querySelector('.st-p');
-              if (!s) { done = true; return; }
-              if (s.p && out) out.innerHTML = s.p.phase + ' · <b>' + s.p.pages + '</b> pagine · ' + s.p.files + ' file · ' + fmt(s.p.bytes) + ' · ' + s.p.queue + ' in coda';
-            } else if (el.dataset.est) {
-              var e = j.estimates[el.dataset.est];
-              if (!e) { done = true; return; }
-              var n = el.querySelector('.st-n'); if (n) n.textContent = e.progress || 0;
-            }
-          });
-          if (done) {
-            clearInterval(timer);
-            var u = document.getElementById('url');
-            if (u && u.value) {
-              // non si ricarica sotto le mani di chi sta scrivendo un indirizzo
-              var n = document.createElement('p'); n.className = 'flash ok';
-              n.textContent = 'Un download o una stima è terminato: aggiorna la pagina per vederne l\'esito.';
-              document.querySelector('.wrap').prepend(n);
-            } else {
-              setTimeout(function () { location.reload(); }, 800);
-            }
-          }
-        }).catch(function () {});
-      }, 4000);
-    })();
-    </script>
-    <?php
 }

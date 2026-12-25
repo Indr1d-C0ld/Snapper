@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     // "add" torna a pagina 1 (il nuovo watch compare in cima); gli altri restano dov'erano
     $pg = ($act === 'add') ? 1 : max(1, (int)($_POST['page'] ?? 1));
-    header('Location: /snapper/watches.php' . ($pg > 1 ? '?page=' . $pg : ''));
+    header('Location: ' . app_url() . '/watches.php' . ($pg > 1 ? '?page=' . $pg : ''));
     exit;
 }
 
@@ -132,7 +132,7 @@ layout_masthead('watch');
       <label for="title">Etichetta (opzionale)</label>
       <input id="title" type="text" name="title" placeholder="Nome nel registro">
       <label for="every">Intervallo (ore)</label>
-      <input id="every" type="text" name="every_hours" value="24" inputmode="numeric" style="max-width:8rem">
+      <input id="every" type="text" name="every_hours" value="24" inputmode="numeric" class="ore">
       <button type="submit">Aggiungi</button>
       <span class="hint">La ri-cattura effettiva la esegue <code>cron-snapper.sh</code>.
         Senza cron installato, usa «Cattura ora» qui sotto.</span>
@@ -171,7 +171,7 @@ layout_masthead('watch');
       $id = (int)$r['id'];
       $en = (int)$r['enabled'];
   ?>
-    <tr data-text="<?= h(($r['title'] ?? '') . ' ' . $r['url']) ?>"<?= $en ? '' : ' style="opacity:.55"' ?>>
+    <tr data-text="<?= h(($r['title'] ?? '') . ' ' . $r['url']) ?>"<?= $en ? '' : ' class="ferma"' ?>>
       <td class="nowrap">#<?= $id ?></td>
       <td class="nowrap">
         <?php if ($en): ?><span class="stamp dev">Attivo</span>
@@ -182,13 +182,13 @@ layout_masthead('watch');
         <?php if (!empty($r['title'])): ?><br><b><?= h($r['title']) ?></b><?php endif; ?>
       </td>
       <td class="nowrap">
-        <form method="post" style="display:flex;gap:.3rem;align-items:center">
+        <form method="post" class="riga-ore">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
           <input type="hidden" name="act" value="save">
           <input type="hidden" name="id" value="<?= $id ?>">
           <input type="hidden" name="page" value="<?= $page ?>">
           <input type="text" name="every_hours" value="<?= (int)$r['every_hours'] ?>"
-                 inputmode="numeric" style="width:4.5rem;font-size:12px" aria-label="ore">
+                 inputmode="numeric" class="ore" aria-label="ore">
           <button type="submit" title="Salva intervallo">↵</button>
         </form>
       </td>
@@ -196,20 +196,20 @@ layout_masthead('watch');
       <td class="nowrap"><?= h($next_txt($r['last_run'], (int)$r['every_hours'], $en)) ?></td>
       <td class="nowrap">
         <?php if (!empty($r['last_short'])): ?>
-          <a class="permalink" href="/archives/<?= h(rawurlencode((string)$r['last_short'])) ?>/"
+          <a class="permalink" href="<?= h(arch_url()) ?>/<?= h(rawurlencode((string)$r['last_short'])) ?>/"
              target="_blank" rel="noopener"><?= h($r['last_short']) ?></a>
           <?php if (!empty($r['last_status'])): ?> <?= status_stamp((string)$r['last_status']) ?><?php endif; ?>
         <?php else: ?>—<?php endif; ?>
       </td>
       <td class="nowrap">
-        <form method="post" style="display:inline">
+        <form method="post" class="st-inline">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
           <input type="hidden" name="id" value="<?= $id ?>">
           <input type="hidden" name="page" value="<?= $page ?>">
           <button type="submit" name="act" value="run" title="Cattura subito una nuova versione">Cattura ora</button>
           <button type="submit" name="act" value="toggle" class="ghost"><?= $en ? 'Pausa' : 'Riattiva' ?></button>
           <button type="submit" name="act" value="del" class="danger"
-                  onclick="return confirm('Eliminare il watch #<?= $id ?>? Gli snapshot restano.')">Elimina</button>
+                  data-conferma="Eliminare il watch #<?= $id ?>? Gli snapshot restano.">Elimina</button>
         </form>
       </td>
     </tr>
@@ -229,18 +229,5 @@ layout_masthead('watch');
 
 </div>
 
-<script>
-(function () {
-  var flt = document.getElementById('flt');
-  if (!flt) return;
-  var items = document.querySelectorAll('#grid tbody tr');
-  flt.addEventListener('input', function (e) {
-    var q = e.target.value.toLowerCase();
-    items.forEach(function (el) {
-      el.style.display = (el.dataset.text || '').toLowerCase().includes(q) ? '' : 'none';
-    });
-  });
-})();
-</script>
 <?php
 layout_foot();

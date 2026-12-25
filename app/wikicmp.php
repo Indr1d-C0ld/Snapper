@@ -257,8 +257,8 @@ if (in_array($tab, ['testo', 'affiancato', 'wikitesto', 'struttura'], true)):
       <aside class="wd-side">
         <div class="wd-card">
           <h4>Revisioni</h4>
-          <p class="wd-rev"><span class="wd-a">A</span> <a href="/archives/<?= h(rawurlencode($ra['short'])) ?>/rev/<?= $a ?>/" target="_blank" rel="noopener"><?= h(ts_local($ra['ts'])) ?></a><br><span class="hint"><?= h((string)$ra['user']) ?> · <?= number_format((int)$ra['size'], 0, ',', '.') ?> byte</span></p>
-          <p class="wd-rev"><span class="wd-b">B</span> <a href="/archives/<?= h(rawurlencode($rb['short'])) ?>/rev/<?= $b ?>/" target="_blank" rel="noopener"><?= h(ts_local($rb['ts'])) ?></a><br><span class="hint"><?= h((string)$rb['user']) ?> · <?= number_format((int)$rb['size'], 0, ',', '.') ?> byte</span></p>
+          <p class="wd-rev"><span class="wd-a">A</span> <a href="<?= h(arch_url()) ?>/<?= h(rawurlencode($ra['short'])) ?>/rev/<?= $a ?>/" target="_blank" rel="noopener"><?= h(ts_local($ra['ts'])) ?></a><br><span class="hint"><?= h((string)$ra['user']) ?> · <?= number_format((int)$ra['size'], 0, ',', '.') ?> byte</span></p>
+          <p class="wd-rev"><span class="wd-b">B</span> <a href="<?= h(arch_url()) ?>/<?= h(rawurlencode($rb['short'])) ?>/rev/<?= $b ?>/" target="_blank" rel="noopener"><?= h(ts_local($rb['ts'])) ?></a><br><span class="hint"><?= h((string)$rb['user']) ?> · <?= number_format((int)$rb['size'], 0, ',', '.') ?> byte</span></p>
           <p class="hint">Provenienza: A <?= (int)$ra['sha1_ok'] ? '<span class="wk-ok">✓</span>' : '<span class="wk-bad">✗</span>' ?> · B <?= (int)$rb['sha1_ok'] ? '<span class="wk-ok">✓</span>' : '<span class="wk-bad">✗</span>' ?> sha1 di Wikipedia</p>
         </div>
         <?php if ($tab !== 'struttura'): ?>
@@ -423,33 +423,13 @@ if (in_array($tab, ['testo', 'affiancato', 'wikitesto', 'struttura'], true)):
           if (!$chg) echo '<div class="empty">Nessuna differenza con queste opzioni.</div>';
           echo '</div>';
           if ($chg): ?>
-            <div class="wd-nav" id="wdnav">
+            <div class="wd-nav" id="wdnav" data-n="<?= $chg ?>">
               <button type="button" data-d="-1" title="Modifica precedente (k)">‹</button>
               <span id="wdpos">— / <?= $chg ?></span>
               <button type="button" data-d="1" title="Modifica successiva (j)">›</button>
             </div>
-            <script>
-            (function () {
-              var n = <?= $chg ?>, cur = 0, pos = document.getElementById('wdpos');
-              function go(d) {
-                cur = Math.min(n, Math.max(1, cur + d));
-                var el = document.getElementById('c' + cur);
-                if (!el) return;
-                document.querySelectorAll('.wd-row.cur').forEach(function (x) { x.classList.remove('cur'); });
-                el.classList.add('cur');
-                el.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
-                pos.textContent = cur + ' / ' + n;
-              }
-              document.querySelectorAll('#wdnav button').forEach(function (b) {
-                b.addEventListener('click', function () { go(+b.dataset.d); });
-              });
-              document.addEventListener('keydown', function (e) {
-                if (/input|select|textarea/i.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
-                if (e.key === 'j' || e.key === 'n') go(1);
-                if (e.key === 'k' || e.key === 'p') go(-1);
-              });
-            })();
-            </script>
+            <?= asset_js('wiki.js') ?>
+
           <?php endif;
       endif; ?>
 
@@ -470,7 +450,7 @@ if (in_array($tab, ['testo', 'affiancato', 'wikitesto', 'struttura'], true)):
                 <?php if ($h['restores']): ?><span class="wk-b rv">= <?= h(ts_local($h['restores']['ts'])) ?></span><?php endif; ?>
               </td>
               <td class="nowrap">
-                <?php if (isset($byId[$h['revid']])): ?><a class="wk-b ok" href="/archives/<?= h(rawurlencode($byId[$h['revid']]['short'])) ?>/rev/<?= (int)$h['revid'] ?>/" target="_blank" rel="noopener">archiviata</a>
+                <?php if (isset($byId[$h['revid']])): ?><a class="wk-b ok" href="<?= h(arch_url()) ?>/<?= h(rawurlencode($byId[$h['revid']]['short'])) ?>/rev/<?= (int)$h['revid'] ?>/" target="_blank" rel="noopener">archiviata</a>
                 <?php else: ?><a class="u" href="https://<?= h($lang) ?>.wikipedia.org/w/index.php?diff=<?= (int)$h['revid'] ?>" target="_blank" rel="noopener noreferrer">diff ↗</a><?php endif; ?>
               </td>
             </tr>
@@ -642,7 +622,7 @@ else:
               <aside class="wd-side">
                 <div class="wd-card">
                   <h4>Revisione</h4>
-                  <p class="wd-rev"><a href="/archives/<?= h(rawurlencode($r['short'])) ?>/rev/<?= $rv ?>/" target="_blank" rel="noopener"><?= h(ts_local($r['ts'])) ?></a><br><span class="hint"><?= number_format($total, 0, ',', '.') ?> frammenti · <?= $reins ?> tolti e rimessi almeno una volta</span></p>
+                  <p class="wd-rev"><a href="<?= h(arch_url()) ?>/<?= h(rawurlencode($r['short'])) ?>/rev/<?= $rv ?>/" target="_blank" rel="noopener"><?= h(ts_local($r['ts'])) ?></a><br><span class="hint"><?= number_format($total, 0, ',', '.') ?> frammenti · <?= $reins ?> tolti e rimessi almeno una volta</span></p>
                 </div>
                 <div class="wd-card">
                   <h4>Autori del testo attuale</h4>

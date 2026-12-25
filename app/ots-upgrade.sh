@@ -23,10 +23,9 @@ set -Eeuo pipefail
 # installati in /usr/local/bin (es. ots) risultano "non installati".
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 
-APPDIR="/var/www/html/snapper"
-DATA="/srv/snapshots"
+# shellcheck source=app/percorsi.sh
+. "$(dirname "$(readlink -f "$0")")/percorsi.sh"
 CACHE="$DATA/.ots-cache"
-PHP="$(command -v php || echo /usr/bin/php)"
 OTS="$(command -v ots || true)"
 
 log(){ printf '[%(%F %T)T] %s\n' -1 "$*"; }

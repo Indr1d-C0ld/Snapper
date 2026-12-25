@@ -77,13 +77,13 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
     <?php if ($ready): ?><a class="wk-btn" href="<?= $base ?>/" target="_blank" rel="noopener">Apri la copia</a><?php endif; ?>
     <?php if ($ready && $kind === 'site'): ?><a class="wk-btn ghost" href="sites.php?site=<?= h($short) ?>">Pagine del sito</a><?php endif; ?>
     <?php if (!$isWiki && !$isVista && !$live): ?>
-    <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
+    <form action="resnap.php" method="post" data-conferma="Ri-catturare ora come nuova versione?">
       <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
       <button type="submit" class="ghost">Ri-cattura</button>
     </form>
     <?php endif; ?>
     <?php if (!$live): ?>
-    <form action="delete.php" method="post" onsubmit="return confirm('Eliminare definitivamente <?= h($short) ?>?')">
+    <form action="delete.php" method="post" data-conferma="Eliminare definitivamente <?= h($short) ?>?">
       <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
       <button type="submit" class="danger">Elimina</button>
     </form>
@@ -215,7 +215,7 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
     <form action="wayback.php" method="post" data-attesa><input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
       <button type="submit"><?= $wb ? 'Cerca di nuovo' : 'Cerca una copia' ?></button></form>
     <a class="wk-btn ghost" href="https://web.archive.org/save/<?= h(strtr(explode('#', (string)$row['url'], 2)[0], [' ' => '%20'])) ?>" target="_blank" rel="noopener noreferrer"
-      onclick="return confirm('Internet Archive visiterà la pagina adesso e ne pubblicherà una copia. Continuare?')">Chiedi una copia nuova</a>
+      data-conferma="Internet Archive visiterà la pagina adesso e ne pubblicherà una copia. Continuare?">Chiedi una copia nuova</a>
   </div>
   <p class="hint">Internet Archive riceve l'indirizzo della pagina e l'IP di questo server.<?= $wb ? ' Ultima ricerca: ' . h(ts_local($wb['at'])) . '.' : '' ?></p>
 </div>
@@ -238,19 +238,6 @@ if ($con !== '' && $con !== $short && isset($perCodice[$con]) && !$isWiki && $ki
 </div>
 <?php endif; ?>
 </div>
-<script src="/snapper/assets/dalvivo.js"></script>
-<script>
-document.addEventListener('submit', function (e) {
-  if (!e.target.matches('[data-attesa]')) return;
-  document.querySelectorAll('[data-attesa] button').forEach(b => { b.disabled = true; });
-  e.target.querySelector('button').textContent = 'Attendi, può volerci un minuto…';
-});
-document.addEventListener('click', function (e) {
-  const b = e.target.closest('[data-aggiungi]');
-  if (!b) return;
-  const i = document.getElementById('tags'), l = i.value.split(',').map(x => x.trim()).filter(Boolean), t = b.dataset.aggiungi;
-  i.value = (l.includes(t) ? l.filter(x => x !== t) : l.concat(t)).join(', ');
-});
-</script>
+<?= asset_js('dalvivo.js') ?>
 <?php
 layout_foot();

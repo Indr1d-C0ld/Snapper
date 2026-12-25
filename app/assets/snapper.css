@@ -567,3 +567,12 @@ details.hint p{margin:.4rem 0 0;line-height:1.7}
 .scheda .panel li{margin-bottom:.35rem}
 .codice{display:flex;gap:.6rem;flex-wrap:wrap}
 .codice input{flex:1;min-width:14rem;font-family:var(--mono)}
+
+/* ---- Al posto degli stili in linea, che la CSP vieta ------------------- */
+[hidden]{display:none!important}
+input[type=text].ore{width:4.5rem}
+.panel form>input[type=text].ore{width:8rem}
+.riga-ore{display:flex;gap:.3rem;align-items:center}
+.riga-ore input[type=text].ore{font-size:12px}
+.frame .ttl.guasto,.ledger .u.guasto{color:var(--fog)}
+tr.ferma{opacity:.55}

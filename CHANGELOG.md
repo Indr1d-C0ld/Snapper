@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-25 — Percorsi configurabili, CSP e README inglese
+
+**Per aggiornare**: `deploy/aggiorna.sh`. Nessuna modifica al database. `config.php` resta
+com'è e continua a funzionare; per la forma breve vedi «Configurazione» nel README. Nella conf
+di Apache si aggiunge `nucleo` all'elenco dei file negati.
+
+- **Percorsi e indirizzi in un posto solo**: `config.php`. Li leggono da lì anche gli script di
+  shell, l'aggiornamento, il browser isolato e il bot. Nuovi `APP_URL`, `ARCH_URL`, `AUTH_FILE`.
+- `config.php` contiene solo valori: le funzioni sono in `nucleo.php`, che si aggiorna con il
+  resto. `deploy/accorcia-config.php` converte quella vecchia.
+- **Content-Security-Policy** su tutte le pagine dell'interfaccia, senza eccezioni: script e
+  stili in linea sono passati in `assets/`. Aggiunte `X-Frame-Options`,
+  `Permissions-Policy` e `Cross-Origin-Opener-Policy`.
+- **HSTS** facoltativo con `HSTS_MAX_AGE`: spento se non lo si chiede.
+- Dopo un aggiornamento il browser non usa più fogli di stile e script vecchi.
+- La conferma per scollegare un browser funziona anche con un apostrofo nel nome.
+- Installazione: la cartella dei dati nasce già di `www-data` (prima `migrate.php` falliva).
+- README in inglese.
+
 ## 2026-12-25 — Estensione, WACZ e Wayback Machine
 
 **Per aggiornare**: `deploy/aggiorna.sh`. A mano: `migrate.php` va eseguito *prima* di

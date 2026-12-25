@@ -1,5 +1,7 @@
 # Snapper
 
+*[English version](README.en.md)*
+
 Archiviatore web personale self-hosted. Dato un URL, ne conserva una copia
 completa e datata — mirror statico, pagina in un solo file, screenshot a piena
 pagina, PDF, testo, bundle ZIP — con ricerca full-text sull'intero archivio e
@@ -121,6 +123,9 @@ tollera le stesse forme, ma non ha filtri.
   distribuito, e un blocco globale permetterebbe a un terzo di chiudere fuori
   l'utente legittimo); tentativi registrati in un log dedicato.
 - **CSRF** su tutte le azioni POST, **login compreso**.
+- **Content-Security-Policy** severa su ogni pagina: solo script e stili propri, nessuno in
+  linea, nessuna cornice. Un testo ostile sfuggito ai filtri non diventa codice.
+- **HSTS** facoltativo, con `HSTS_MAX_AGE`. Vedi [Configurazione](#configurazione).
 - **Browser isolato**: Chromium gira con la sua sandbox e, se installi
   `deploy/install-browser.sh`, in un servizio systemd con utente effimero, senza
   rete propria e senza accesso a dati, segreti e codice: l'unica uscita è il proxy
@@ -150,7 +155,10 @@ tollera le stesse forme, ma non ha filtri.
 | `app/stato.php`, `app/assets/dalvivo.js` | avanzamento delle catture in corso |
 | `app/login.php` `logout.php` | autenticazione (bcrypt + TOTP opzionale + throttling) |
 | `app/lib.php` | anti-SSRF, TOTP, throttling, coda, helper di presentazione, layout/tema |
-| `app/config.sample.php` | modello di configurazione (copia in `config.php`) |
+| `app/config.sample.php` | modello di configurazione (copia in `config.php`): solo valori |
+| `app/nucleo.php` | sessione, accesso, CSRF e database (incluso da `config.php`) |
+| `app/percorsi.sh` | percorsi per gli script di shell, letti da `config.php` |
+| `deploy/accorcia-config.php` | riduce ai soli valori una `config.php` di prima del 25 dicembre 2026 |
 | `app/worker.sh` | worker di cattura: coordina browser, copie, diff, qualità, hash, ZIP |
 | `app/capture.py` | cattura in una sessione di Chromium (protocollo DevTools via pipe): PNG, PDF, testo, DOM, WARC, dati di acquisizione |
 | `deploy/install-browser.sh` | installa e collauda il browser isolato (`snapper-browser.socket`, `snapper-browser@.service`) |
@@ -190,6 +198,7 @@ tollera le stesse forme, ma non ha filtri.
 | `bot/snapper-bot.service` | unità systemd con utente effimero e sandbox stretta |
 | `bot/bot.env.sample` | modello di `/etc/snapper/bot.env` |
 | `deploy/install-bot.sh` | installa il bot: token, abbinamento della chat con `/start`, avvio |
+| `app/assets/comune.js`, `siti.js`, `wiki.js` | conferme, filtro rapido e comportamenti delle pagine |
 | `app/assets/snapper.css` | tema «Camera Oscura / Provino» (nessun asset esterno) |
 | `deploy/apache-archives.conf.sample` | sandbox degli archivi + stop all'esecuzione di codice |
 | `deploy/auth.php.sample` | modello per `/etc/snapper/auth.php` |
@@ -232,7 +241,7 @@ tollera le stesse forme, ma non ha filtri.
   riepilogo dei cambiamenti rispetto alla versione precedente (JSON).
 
 Gli artefatti di ogni cattura stanno in `<DATA_DIR>/<short>/` e sono esposti
-pubblicamente come `/archives/<short>/` tramite un symlink. Fanno eccezione le pagine
+pubblicamente come `<ARCH_URL>/<short>/` (di norma `/archives/`) tramite un symlink. Fanno eccezione le pagine
 inviate dal browser (`vista`): niente symlink, si aprono da `vista.php` dopo l'accesso.
 
 ## Installazione
@@ -248,7 +257,7 @@ sudo cp app/config.sample.php /var/www/html/snapper/config.php
 sudoedit /var/www/html/snapper/config.php     # rivedi i percorsi
 
 # 2. Dati e database
-sudo mkdir -p /srv/snapshots /var/www/html/archives
+sudo install -d -o www-data -g www-data /srv/snapshots /var/www/html/archives
 sudo -u www-data php /var/www/html/snapper/migrate.php   # crea/aggiorna lo schema
 
 # 3. Credenziali (fuori dal document root)
@@ -278,9 +287,56 @@ sudo logrotate -d /etc/logrotate.d/snapper     # verifica a vuoto
 #    17 3  * * * /var/www/html/snapper/backup.sh        >> /srv/snapshots/backup.log 2>&1
 ```
 
-L'app presuppone di essere servita sotto `/snapper/` con gli archivi sotto
-`/archives/` sullo stesso host (rivedi i percorsi in `config.php` e i redirect
-in-app se cambi prefisso).
+Le istruzioni usano i percorsi predefiniti. Per cambiarli, vedi qui sotto.
+
+## Configurazione
+
+Tutto sta in `config.php`, che contiene solo valori. Li leggono da lì la webapp, gli script
+di shell e i programmi di installazione.
+
+| Valore | Predefinito | A che cosa serve |
+|---|---|---|
+| `DATA_DIR` | `/srv/snapshots` | prove, database, log |
+| `ARCH_DIR` | `/var/www/html/archives` | collegamenti alle copie da sfogliare |
+| `APP_URL` | `/snapper` | percorso dell'applicazione sul sito; `''` se sta alla radice |
+| `ARCH_URL` | `/archives` | percorso delle copie sul sito |
+| `PUBLIC_URL` | ricavato da Apache | indirizzo nei collegamenti del verbale |
+| `AUTH_FILE` | `/etc/snapper/auth.php` | utente, hash della password, segreto TOTP |
+| `HSTS_MAX_AGE` | assente | secondi di HSTS |
+| `MAX_CONCURRENCY` | `2` | catture simultanee |
+
+**Altre cartelle o altri indirizzi.** Oltre a `config.php` si adattano la conf di Apache (le
+due righe `Define` e gli `Alias`), i percorsi in `/etc/logrotate.d/snapper` e le righe di
+cron. Se cambia la cartella dell'applicazione, va indicata a installazione e aggiornamento:
+
+```bash
+sudo SNAPPER_APP=/opt/snapper bash deploy/install-browser.sh
+sudo SNAPPER_APP=/opt/snapper bash deploy/aggiorna.sh
+```
+
+`aggiorna.sh` controlla le pagine su `http://127.0.0.1`. Se Snapper sta in un virtual host
+con nome proprio, si aggiunge `SNAPPER_WEB=https://prove.example.org/snapper`.
+
+Cambiare `APP_URL` con prove già archiviate rompe i collegamenti di verifica scritti nei
+vecchi verbali: serve un redirect dal percorso di prima, e i verbali si possono rigenerare.
+
+**HSTS.** Dice al browser di usare solo HTTPS con questo nome host. Vale per tutto l'host, su
+ogni porta e per ogni altro servizio, e il browser se lo ricorda fino alla scadenza. Si
+comincia con `300`, si controlla che tutto risponda, poi si passa a `31536000`. Snapper lo
+invia solo dalle sue pagine e solo su HTTPS.
+
+**Configurazione di prima del 25 dicembre 2026.** Conteneva anche le funzioni ora in
+`nucleo.php`. Continua a funzionare, ma non riceve le correzioni di quelle funzioni e il suo
+cookie vale solo per `/snapper/`. Per passare alla forma breve, dopo l'aggiornamento:
+
+```bash
+sudo -u www-data php deploy/accorcia-config.php /var/www/html/snapper/config.php > /tmp/config.nuova
+diff /var/www/html/snapper/config.php /tmp/config.nuova
+sudo cp /var/www/html/snapper/config.php /root/config.php.prima
+sudo cp /tmp/config.nuova /var/www/html/snapper/config.php
+```
+
+Lo strumento si rifiuta di produrla se i valori non coincidono o se trova funzioni aggiunte a mano.
 
 ## Aggiornamento
 
@@ -661,8 +717,10 @@ python3 -m unittest discover -s tests -v
 
 Un sito locale fa da bersaglio, senza rete esterna: cattura, WARC, pagine ostili,
 cookie, qualità, servizio isolato, marche (con un'autorità locale), verbale, verifica,
-sigillo e `worker.sh` dall'inizio alla fine. Su GitHub
-Actions girano con un utente senza privilegi e la sandbox di Chromium attiva.
+sigillo e `worker.sh` dall'inizio alla fine. Chromium apre anche tutte le pagine
+dell'interfaccia e segnala ogni violazione della CSP. Su GitHub Actions girano con un utente
+senza privilegi e la sandbox attiva; in contenitori Debian 13 si provano
+l'aggiornamento dalle versioni pubblicate e un'installazione con percorsi tutti diversi.
 
 ## Licenza
 

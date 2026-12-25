@@ -9,13 +9,16 @@
 # La prova generale usa una copia di codice, configurazione e database: se fallisce,
 # l'installazione non viene toccata. Se qualcosa va storto dopo, il codice torna da
 # solo com'era. Le prove archiviate, config.php e /etc/snapper non vengono modificati.
+#
+# Percorsi e indirizzo si leggono da config.php. Installazione in un'altra cartella:
+#   sudo SNAPPER_APP=/percorso/snapper bash deploy/aggiorna.sh
+# Se Snapper non risponde su http://127.0.0.1 (virtual host con nome proprio):
+#   sudo SNAPPER_WEB=https://prove.example.org/snapper bash deploy/aggiorna.sh
 set -Eeuo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" LC_ALL=C.UTF-8
 umask 022
 PKG="$(cd "$(dirname "$0")/.." && pwd)"
-APP=/var/www/html/snapper
-DATA=/srv/snapshots
-DB="$DATA/snapper.db"
+APP="${SNAPPER_APP:-/var/www/html/snapper}"
 BACKUPS=/var/backups/snapper-aggiornamenti
 MODE="${1:-aggiorna}"
 cd /
@@ -26,9 +29,16 @@ nota(){ printf '   ATTENZIONE: %s\n' "$*"; }
 basta(){ printf '\nERRORE: %s\n' "$*" >&2; exit 1; }
 www(){ runuser -u www-data -- "$@"; }
 
-case "$MODE" in aggiorna|--prova|--torna-indietro) ;; *) sed -n '2,12p' "$0"; exit 2 ;; esac
+case "$MODE" in aggiorna|--prova|--torna-indietro) ;; *) sed -n '2,18p' "$0"; exit 2 ;; esac
 [ "$(id -u)" -eq 0 ] || basta "serve root: sudo bash $0 $*"
-[ -f "$APP/config.php" ] && [ -f "$DB" ] || basta "Snapper non risulta installato in $APP con i dati in $DATA"
+[ -f "$APP/config.php" ] || basta "Snapper non risulta installato in $APP: indica la cartella con SNAPPER_APP"
+# config.php appartiene all'utente web: lo esegue lui, non root
+mapfile -t C < <(www php -r 'require $argv[1]; echo implode("\n", [DATA_DIR, ARCH_DIR, DB_PATH, defined("APP_URL") ? APP_URL : "/snapper"]), "\n";' "$APP/config.php")
+DATA="${C[0]:-}" ARCH="${C[1]:-}" DB="${C[2]:-}" WEB="${SNAPPER_WEB:-http://127.0.0.1${C[3]:-}}"
+for x in "$APP" "$DATA" "$ARCH" "$DB"; do
+  [[ "$x" =~ ^/[A-Za-z0-9._/-]+$ ]] || basta "percorso non utilizzabile in config.php: '$x'"
+done
+[ -f "$DB" ] || basta "manca il database indicato in config.php: $DB"
 
 W="$(mktemp -d /var/tmp/snapper-aggiorna.XXXXXX)"
 chmod 755 "$W"
@@ -60,8 +70,8 @@ togli(){
 elenco(){ ( cd "$1" && find . -type f ! -name config.php ! -name config.sample.php ! -path '*/__pycache__/*' -printf '%P\n' | sort ); }
 
 web(){ # percorso codice-atteso
-  local c; c="$(curl -s -o /dev/null -m 20 -w '%{http_code}' "http://127.0.0.1/snapper/$1" || true)"
-  [ "$c" = "$2" ] || { echo "   /snapper/$1 risponde $c, atteso: $2"; return 1; }
+  local c; c="$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$WEB/$1" || true)"
+  [ "$c" = "$2" ] || { echo "   $WEB/$1 risponde $c, atteso: $2"; return 1; }
 }
 controlla_web(){ web login.php 200 && web index.php 302 && web assets/snapper.css 200; }
 
@@ -70,8 +80,12 @@ ripristina(){ # cartella di backup
   local b="$1" t="$W/ripristino" f
   mkdir "$t"
   tar -xzf "$b/app.tar.gz" -C "$t" || return 1
-  while IFS= read -r f; do posa "$t/snapper/$f" "$APP/$f" || return 1; done < <(elenco "$t/snapper")
-  while IFS= read -r f; do togli "$f"; done < "$b/file-aggiunti.txt"
+  while IFS= read -r f; do posa "$t/$(basename "$APP")/$f" "$APP/$f" || return 1; done < <(elenco "$t/$(basename "$APP")")
+  while IFS= read -r f; do
+    # una config.php in forma breve ha bisogno di nucleo.php anche con il codice di prima
+    if [ "$f" = nucleo.php ] && grep -q 'nucleo\.php' "$APP/config.php"; then continue; fi
+    togli "$f"
+  done < "$b/file-aggiunti.txt"
   if [ -d "$b/unita" ]; then                             # il browser isolato c'era gia'
     install -m 644 "$b"/unita/* /etc/systemd/system/
     systemctl daemon-reload
@@ -132,15 +146,14 @@ P="$W/prova"
 mkdir -p "$P/dati" "$P/archivi"
 chmod 700 "$P"
 cp -r "$NEW" "$P/app"
-sed -e "s#/srv/snapshots#$P/dati#g" -e "s#/var/www/html/archives#$P/archivi#g" \
-    -e "s#/var/www/html/snapper#$P/app#g" "$APP/config.php" > "$P/app/config.php"
+sed -e "s#$ARCH#$P/archivi#g" -e "s#$DATA#$P/dati#g" -e "s#$APP#$P/app#g" "$APP/config.php" > "$P/app/config.php"
 sqlite3 "$DB" ".backup '$P/dati/snapper.db'"
 # nella copia la coda va svuotata, o la prova avvierebbe catture vere
 sqlite3 "$P/dati/snapper.db" "DELETE FROM snapshots WHERE status IN ('pending','running')"
 chown -R www-data:www-data "$P"
 PDB="$(www php -r 'require $argv[1]; echo DB_PATH,"|",DATA_DIR,"|",ARCH_DIR,"|",QUEUE_LOCK;' "$P/app/config.php")"
 [ "$PDB" = "$P/dati/snapper.db|$P/dati|$P/archivi|$P/dati/.queue.lock" ] \
-  || basta "config.php usa percorsi non standard: la prova non sarebbe separata dai dati veri"
+  || basta "config.php compone i percorsi in un modo che non so separare: la prova userebbe i dati veri"
 www env SNAPPER_DB="$P/dati/snapper.db" php "$P/app/migrate.php" | sed 's/^/   /'
 
 prova_cattura(){ # codice precedente browser-atteso
@@ -205,7 +218,7 @@ annulla(){
 }
 dico "Aggiornamento"
 trap annulla ERR INT TERM HUP
-www php "$NEW/migrate.php" | sed 's/^/   /'              # prima lo schema, poi il codice
+www env SNAPPER_DB="$DB" php "$NEW/migrate.php" | sed 's/^/   /'              # prima lo schema, poi il codice
 while IFS= read -r f; do posa "$NEW/$f" "$APP/$f"; done < <(elenco "$NEW")
 if [ -f "$PKG/VERSIONE-PRIMA.sha256" ]; then             # file che la versione nuova non ha piu'
   while read -r _ f; do
@@ -216,6 +229,7 @@ sleep 3                                                  # opcache rilegge i fil
 controlla_web
 web verifica.php 200
 web prova.php 403
+web nucleo.php 403
 web wacz.php 302
 web vista.php/x/shot.png 302
 web ricevi.php 405
@@ -226,7 +240,7 @@ ok "codice nuovo installato, interfaccia attiva"
 # ---- 5) browser isolato --------------------------------------------------------
 dico "Browser isolato"
 ISOLATO=1
-if bash "$W/pkg/deploy/install-browser.sh" 9>&-; then
+if SNAPPER_APP="$APP" bash "$W/pkg/deploy/install-browser.sh" 9>&-; then
   prova_cattura prova02 prova01 'servizio isolato'
   ok "cattura completa attraverso il servizio isolato"
 else
