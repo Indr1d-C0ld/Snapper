@@ -39,6 +39,8 @@ righe(){ sqlite3 /srv/snapshots/snapper.db "SELECT short,status FROM snapshots O
 bash deploy/pacchetto.sh "$PRIMA" /root/pacchetto
 A=/root/pacchetto/deploy/aggiorna.sh
 R="$(righe)"; C="$(sha256sum "$APP/config.php")"
+schema(){ sqlite3 /srv/snapshots/snapper.db .schema | sha256sum; }
+SC="$(schema)"
 
 echo "=== una modifica a mano ferma tutto"
 echo '// a mano' >> "$APP/pin.php"
@@ -49,7 +51,7 @@ vecchio
 echo "=== --prova non cambia nulla"
 bash "$A" --prova
 vecchio
-if sqlite3 /srv/snapshots/snapper.db 'SELECT short FROM wayback' 2>/dev/null; then exit 1; fi
+[ "$(schema)" = "$SC" ]
 
 echo "=== una cattura in corso ferma l'aggiornamento"
 runuser -u www-data -- bash -c "exec -a '$APP/worker.sh' sleep 300" & sleep 1
