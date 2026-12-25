@@ -15,6 +15,7 @@ contenuto; la versione precedente continua a funzionare anche con i nuovi indici
   `stato:`, `dal:`, `al:`, `titolo:`, `nota:`. Prima l'indice usava radici inglesi.
 - La ricerca non risponde più «sintassi non valida» per un apostrofo o un trattino.
 - **Avanzamento dal vivo** delle catture in corso nel provino, nel registro e nella scheda.
+- La pagina di un sito porta alla scheda della prova, e la sua ricerca spiega gli errori.
 - API: `tags`, `note` e `stage` nello stato di una prova; `total` e `suggestion` nella ricerca.
 - Telefono: il menu non fa più scorrere la pagina di lato.
 

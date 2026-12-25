@@ -362,7 +362,8 @@ if (isset($_GET['site'])) {
       </div>
       <div class="wk-actions">
         <?php if ($snap['status'] === 'ready'): ?>
-          <a class="wk-btn" href="<?= $base ?>/" target="_blank" rel="noopener">Scheda della prova</a>
+          <a class="wk-btn" href="<?= $base ?>/" target="_blank" rel="noopener">Apri la copia</a>
+          <a class="wk-btn ghost" href="scheda.php?s=<?= h(rawurlencode($short)) ?>">Scheda della prova</a>
           <a class="wk-btn ghost" href="<?= $base ?>/indice-sito.html" target="_blank" rel="noopener">Indice delle pagine</a>
           <a class="wk-btn ghost" href="replay.php?short=<?= h(rawurlencode($short)) ?>">Visore WARC</a>
         <?php endif; ?>
@@ -445,8 +446,10 @@ if (isset($_GET['site'])) {
               $s->execute();
           }
           $rows = $s->fetchAll();
+      } catch (InvalidArgumentException $e) {
+          $err = $e->getMessage();
       } catch (Throwable) {
-          $err = 'Sintassi di ricerca non valida.';
+          $err = 'Ricerca non riuscita: prova a semplificarla.';
       }
       if ($err) echo '<p class="flash">' . h($err) . '</p>';
       ?>
