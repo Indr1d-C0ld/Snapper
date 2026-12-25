@@ -15,6 +15,7 @@
 - **Sigillo tardivo** per le prove senza manifesto o con un manifesto parziale: dichiara
   la propria data e non tocca i file originali.
 - `prova.php`: `sigilla`, `verbale`, `controlla`, `codice`.
+- Verbale: indirizzo di verifica e QR anche con un sito https configurato da certbot.
 - `aggiorna.sh`: il ritorno indietro conserva il browser isolato, se c'era già.
 - Quando OpenTimestamps si completa, anche lo ZIP riceve la marca aggiornata.
 - API: `rfc3161_at`, `sealed_at` e `verify` nello stato di una prova.

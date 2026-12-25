@@ -28,15 +28,18 @@ function pv_tsa_cafile(): string
 }
 
 /** Indirizzo pubblico, per i collegamenti nel verbale ('' se non si ricava). */
-function pv_public_url(): string
+function pv_public_url(string $conf = '/etc/apache2/sites-enabled'): string
 {
     if (defined('PUBLIC_URL')) {
         return rtrim((string)constant('PUBLIC_URL'), '/');
     }
-    foreach (glob('/etc/apache2/sites-enabled/*.conf') ?: [] as $f) {
-        $t = (string)@file_get_contents($f);
-        if (preg_match('/^\s*SSLEngine\s+on/mi', $t) && preg_match('/^\s*ServerName\s+([a-z0-9.-]+)/mi', $t, $m)) {
-            return 'https://' . $m[1];
+    foreach (glob("$conf/*.conf") ?: [] as $f) {
+        // un sito https si riconosce dalla porta: certbot tiene SSLEngine in un file incluso
+        preg_match_all('~<VirtualHost[^>]*:443\s*>(.*?)</VirtualHost>~si', (string)@file_get_contents($f), $v);
+        foreach ($v[1] as $t) {
+            if (preg_match('/^\s*ServerName\s+([a-z0-9.-]+)/mi', $t, $m)) {
+                return 'https://' . $m[1];
+            }
         }
     }
     return '';
@@ -440,7 +443,9 @@ CSS
         . '</style></head><body><header><div class="k">Snapper · verbale di acquisizione</div><h1>' . h($row['title'] ?: host_of($row['url'])) . '</h1></header>'
         . "<div class=\"top\"><div>$id</div>" . ($thumb ? "<div>$thumb</div>" : '') . "</div>$tech$int$files"
         . '<h2>Come verificare</h2><div class="ver"><div><p style="margin-top:0">'
-        . ($url !== '' ? 'Con un browser, senza installare nulla e senza inviare i file: <span class="m">' . h($url) . '</span></p><p>' : '')
+        . 'Con un browser, senza installare nulla e senza inviare i file: ' . (str_starts_with($url, 'http')
+            ? '<span class="m">' . h($url) . '</span>'
+            : 'nella pagina di verifica di questo archivio, con il codice <span class="m">' . h($row['verify_code'] ?? '') . '</span>') . '</p><p>'
         . 'Oppure da terminale, nella cartella della prova:</p><pre>' . h(trim($cmd)) . "</pre></div>$qr</div>"
         . '<div class="lim"><h2>Che cosa dimostra, e che cosa no</h2><ul>'
         . '<li>Se le impronte coincidono, i file non sono cambiati da quando sono state calcolate.</li>'

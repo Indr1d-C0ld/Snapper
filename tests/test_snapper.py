@@ -431,6 +431,16 @@ extendedKeyUsage = critical,timeStamping
         self.assertEqual(x.returncode, 1)
         self.assertIn("modificato text.txt", x.stdout)
 
+    def test_indirizzo_pubblico(self):
+        d = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+        (d / "000-default.conf").write_text("<VirtualHost *:80>\n ServerName solo-http.example\n</VirtualHost>\n")
+        prova = lambda: self.php("-r", "require $argv[1]; echo pv_public_url($argv[2]);", APP / "provalib.php", d).stdout
+        self.assertEqual(prova(), "")
+        # come lo scrive certbot: SSLEngine sta nel file incluso
+        (d / "000-default-le-ssl.conf").write_text("<IfModule mod_ssl.c>\n<VirtualHost *:443>\n\tServerName snapper.example\n"
+            "Include /etc/letsencrypt/options-ssl-apache.conf\n</VirtualHost>\n</IfModule>\n")
+        self.assertEqual(prova(), "https://snapper.example")
+
     def test_verbale_ostile(self):
         """Titolo e indirizzo li scrivono altri: nel verbale e nella verifica restano testo."""
         d, _ = self.lavora("ostile9", "/articolo")
