@@ -29,10 +29,19 @@ class ShimDb
     public function prepare(string $s): ShimSt { return new ShimSt($s); }
     public function query(string $s): ShimSt { $x = new ShimSt($s); $x->execute(); return $x; }
     public function exec(string $s): int { return $this->query($s)->rowCount(); }
+    public function beginTransaction(): bool { return true; }
+    public function commit(): bool { return true; }
+    public function inTransaction(): bool { return false; }
 }
 if (!function_exists('mb_substr')) {
     function mb_substr(string $s, int $a, ?int $n = null): string
     {
         return implode('', array_slice(preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [], $a, $n));
     }
+}
+if (!function_exists('mb_strtolower')) {
+    function mb_strtolower(string $s): string { return strtr(strtolower($s), ['À' => 'à', 'È' => 'è', 'É' => 'é', 'Ì' => 'ì', 'Ò' => 'ò', 'Ù' => 'ù']); }
+}
+if (!function_exists('mb_strlen')) {
+    function mb_strlen(string $s): int { return count(preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: []); }
 }

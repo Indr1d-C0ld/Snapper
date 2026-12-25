@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
+require __DIR__ . '/cercalib.php';
 
 /* =========================================================================
  * Snapper – API per servizi (bot Telegram, integrazioni)
@@ -112,6 +113,9 @@ function snapshot_view(array $r): array
         'source'       => $r['source'] ?? null,
         'kind'         => $r['kind'] ?? 'page',
         'quality'      => $r['quality'] ?? null,
+        'stage'        => $r['status'] === 'running' ? ($r['tappa'] ?? null) : null,
+        'tags'         => ($r['tags'] ?? '') !== '' ? explode(',', $r['tags']) : [],
+        'note'         => $r['note'] ?? null,
         'rfc3161_at'   => $r['rfc3161_at'] ?? null,
         'sealed_at'    => $r['sealed_at'] ?? null,
         'verify'       => empty($r['verify_code']) ? null : '/snapper/verifica.php?c=' . $r['verify_code'],
@@ -304,21 +308,18 @@ case 'search': {
     }
     $lim = clamp_int($_GET['limit'] ?? 5, 1, 25, 5);
     try {
-        // Ordinamento per pertinenza (bm25) ed estratto dal corpo, con i
-        // termini racchiusi fra « » così il client può evidenziarli.
-        $r = $pdo->prepare("SELECT s.*, snippet(snapshots_fts, 3, '«', '»', '…', 14) AS excerpt
-                            FROM snapshots_fts f JOIN snapshots s ON s.short = f.short
-                            WHERE snapshots_fts MATCH ? ORDER BY bm25(snapshots_fts) LIMIT ?");
-        $r->bindValue(1, $q);
-        $r->bindValue(2, $lim, PDO::PARAM_INT);
-        $r->execute();
-        $rows = $r->fetchAll();
+        // stessa ricerca dell'interfaccia, per pertinenza; nell'estratto i
+        // termini trovati stanno fra « » così il client può evidenziarli
+        $r = cerca_prove($pdo, $q, 'pertinenza', $lim);
     } catch (Throwable) {
-        api_fail('sintassi di ricerca non valida (operatori AND, OR, NOT, "frasi", prefissi*)', 400);
+        api_fail('ricerca non riuscita', 500);
     }
-    out(['ok' => true, 'query' => $q, 'items' => array_map(
-        fn($x) => snapshot_view($x) + ['excerpt' => $x['excerpt']],
-        $rows
+    if ($r['error'] !== null) {
+        api_fail($r['error'], 400);
+    }
+    out(['ok' => true, 'query' => $q, 'total' => $r['total'], 'suggestion' => $r['forse'], 'items' => array_map(
+        fn($x) => snapshot_view($x) + ['excerpt' => str_contains($x['estratto'], "\x02") ? strtr($x['estratto'], ["\x02" => '«', "\x03" => '»']) : ''],
+        $r['rows']
     )]);
 }
 

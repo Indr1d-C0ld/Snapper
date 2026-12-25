@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
+require __DIR__ . '/cercalib.php';
 require_login();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -25,7 +26,8 @@ if (!$ok) {
 }
 
 $pdo = db();
-[$short, $started] = enqueue_capture($url, $title);
+$tags = implode(',', etichette_leggi((string)($_POST['tags'] ?? '')));
+[$short, $started] = enqueue_capture($url, $title, null, 'web', $tags !== '' ? $tags : null);
 
 if ($watch) {
     $ex = $pdo->prepare('SELECT id FROM watches WHERE url=?');

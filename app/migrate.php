@@ -25,6 +25,17 @@ function cols(PDO $pdo, string $t): array
     return $out;
 }
 
+$pdo->exec("
+CREATE TABLE IF NOT EXISTS snapshots (
+  id          INTEGER PRIMARY KEY,
+  short       TEXT UNIQUE NOT NULL,
+  url         TEXT NOT NULL,
+  title       TEXT,
+  ts          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  status      TEXT DEFAULT 'pending',
+  size_bytes  INTEGER DEFAULT 0,
+  status_msg  TEXT
+)");
 $have = cols($pdo, 'snapshots');
 $want = [
     'final_url'    => 'TEXT',
@@ -62,6 +73,8 @@ $want = [
     'verify_code'  => 'TEXT',
     'sealed_at'    => 'DATETIME',
     'sealed_ots'   => 'TEXT',
+    // a che punto e' la cattura in corso, per l'avanzamento dal vivo: "3/6 ..."
+    'tappa'        => 'TEXT',
 ];
 foreach ($want as $name => $type) {
     if (!in_array($name, $have, true)) {
@@ -179,7 +192,13 @@ CREATE TABLE IF NOT EXISTS site_pages (
   note    TEXT
 )");
 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_spages_short ON site_pages(short, type)");
-$pdo->exec("CREATE VIRTUAL TABLE IF NOT EXISTS site_pages_fts USING fts5(short UNINDEXED, url, title, body, tokenize='porter')");
+
+/* Indici di ricerca: parole intere senza accenti, piu' il loro vocabolario. Un
+ * indice della versione precedente si ricostruisce dal proprio contenuto. */
+require_once __DIR__ . '/cercalib.php';
+foreach (cerca_schema($pdo) as $t) {
+    echo "+ indice $t\n";
+}
 
 /* Fase 5: sorveglianza di voci e siti, impronta del testo delle pagine. */
 $addCol = function (string $table, string $col, string $type) use ($pdo): void {

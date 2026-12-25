@@ -340,6 +340,7 @@ const TSA_CAFILE = '{cls.tmp}/tsa/ca.pem';
 const PUBLIC_URL = 'https://snapper.example';
 """
         (cls.app / "config.php").write_text(cfg)
+        subprocess.run(["php", "-r", 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; cerca_schema(db());', cls.app], check=True)
         # ots finto: conta le marche, senza contattare i calendari
         cls.bin = cls.tmp / "bin"
         cls.bin.mkdir()
@@ -547,6 +548,98 @@ extendedKeyUsage = critical,timeStamping
             if p.is_file():
                 b = p.read_bytes()
                 self.assertNotIn(b"SEGRETO-DEL-SERVER", gzip.decompress(b) if p.suffix == ".gz" else b, p)
+
+    def pagina(self, nome, get=None, post=None):
+        """una pagina dell'interfaccia vista da chi ha fatto l'accesso"""
+        r = self.php("-d", "session.use_cookies=0", "-d", f"session.save_path={self.tmp}", "-r",
+                     'session_start(); $_SESSION = ["ok" => true, "csrf" => "x"]; $_GET = json_decode($argv[2], true);'
+                     '$_POST = json_decode($argv[3], true); $_SERVER["REQUEST_METHOD"] = $_POST ? "POST" : "GET";'
+                     'require $argv[1];',
+                     self.app / nome, json.dumps(get or {}), json.dumps({**post, "csrf": "x"} if post else {}))
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout[-800:])
+        self.assertNotRegex(r.stdout, r"(Warning|Notice|Deprecated|Fatal error)\b.* on line")
+        return r.stdout
+
+    def cerca(self, q, ordine=""):
+        r = self.php("-r", 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; echo json_encode(cerca_prove(db(), $argv[2], $argv[3], 50));',
+                     self.app, q, ordine)
+        self.assertEqual(r.stderr, "")
+        j = json.loads(r.stdout)
+        return j, {x["short"] for x in j["rows"]}
+
+    def semina(self):
+        c = sqlite3.connect(self.db)
+        for s, t, ts, tags, note, body in (
+                ("cerca01", "Il piano regolatore", "2026-03-10 12:00:00", "clima,roma nord", None, "La città è in guerra con le banche. L'acqua costa."),
+                ("cerca02", "Notizie", "2026-05-20 12:00:00", None, "da girare all'avvocato", "Due guerre, una banca, una notizia. Bozza."),
+                ("cerca03", "<b>Titolo ostile</b>", "2025-01-01 12:00:00", None, None, "zibaldone <script>alert(1)</script>")):
+            c.execute("INSERT OR REPLACE INTO snapshots(short,url,title,ts,status,tags,note,kind) VALUES(?,?,?,?,'ready',?,?,'page')",
+                      (s, f"https://www.{s}.example/p", t, ts, tags, note))
+            c.execute("DELETE FROM snapshots_fts WHERE short=?", (s,))
+            c.execute("INSERT INTO snapshots_fts VALUES(?,?,?,?,?,?)", (s, t, f"https://www.{s}.example/p", body, tags, note))
+        c.commit()
+        c.close()
+
+    def test_ricerca(self):
+        self.semina()
+        A, B, C = "cerca01", "cerca02", "cerca03"
+        for q, attese in {
+                "citta": {A}, "CITTÀ": {A}, "guerra": {A, B}, "guerre banca": {A, B}, '"una banca"': {B}, '"guerra banca"': set(),
+                "guerra -bozza": {A}, "guerra NOT bozza": {A}, "zibaldone OR città": {A, C}, "guerr*": {A, B}, "l'acqua": {A},
+                "(zibaldone OR bozza) guerra": {B}, "etichetta:clima": {A}, 'etichetta:"roma nord"': {A}, "etichetta:rom": set(),
+                "nota:avvocato": {B}, "titolo:notizia": {B}, "sito:cerca02.example": {B}, "guerra dal:2026-04": {B},
+                "guerra al:2026-03-10": {A}, "guerra -etichetta:clima": {B}, "zibaldone)": {C}, "((zibaldone": {C}}.items():
+            with self.subTest(q):
+                j, s = self.cerca(q)
+                self.assertIsNone(j["error"])
+                self.assertEqual(s & {A, B, C}, attese)
+        for q in ("-bozza", "dal:ieri", "stato:boh", "***", "(" * 30 + "a"):
+            with self.subTest(q):
+                self.assertTrue(self.cerca(q)[0]["error"])
+        for q in ('"', 'a"b', "' OR 1=1 --", "a:b:c", "NEAR(a b)", "OR OR", "body:x", "{title}:x", "^a", "a + b"):
+            with self.subTest(q):
+                self.assertNotIn("non riuscita", self.cerca(q)[0]["error"] or "")
+        self.assertEqual(self.cerca("zibaldonne")[0]["forse"], "zibaldone")
+
+    def test_scheda_etichette_note(self):
+        self.semina()
+        p = self.pagina("index.php", {"q": "zibaldone"})
+        self.assertIn("<mark>zibaldone</mark> &lt;script&gt;", p)
+        self.assertNotIn("<script>alert(1)", p)
+        self.assertNotIn("<b>Titolo ostile", p)
+        self.pagina("nota.php", post={"short": "cerca03", "tags": " Clima, <b>X</b>,clima", "note": "Vedi </textarea><script>x"})
+        r = self.riga("cerca03")
+        self.assertEqual((r["tags"], r["note"]), ("clima,b x b", "Vedi </textarea><script>x"))
+        self.assertIn("cerca03", self.cerca("nota:vedi etichetta:clima")[1])
+        p = self.pagina("scheda.php", {"s": "cerca03"})
+        self.assertIn("Vedi &lt;/textarea&gt;", p)
+        self.assertIn("non è in archivio", self.pagina("scheda.php", {"s": "../../etc"}))
+        for v in ("sheet", "ledger"):
+            self.assertIn("cerca03", self.pagina("index.php", {"view": v}))
+
+    def test_versioni_e_stato(self):
+        self.lavora("versio1", "/articolo")
+        c = sqlite3.connect(self.db)
+        c.execute("UPDATE snapshots SET tags='clima', ts=datetime(ts,'-1 day') WHERE short='versio1'")
+        c.commit()
+        self.assertEqual(self.lavora("versio2", "/articolo", "versio1")[1]["tappa"], "6/6 Impronte e marca temporale")
+        (self.data / "versio2/text.txt").write_text("Riga nuova del testo\n")
+        p = self.pagina("scheda.php", {"s": "versio2", "con": "versio1"})
+        self.assertIn("Che cosa è cambiato", p)
+        self.assertIn("<ins>", p)
+        self.assertIn("scheda.php?s=versio1", p)
+        c.execute("UPDATE snapshots SET ts=datetime(ts,'-2 day') WHERE short='versio2'")
+        c.execute("INSERT INTO snapshots(short,url,status,tappa,started_at) VALUES('invivo1','https://e.example/','running','2/6 Il browser visita la pagina',datetime('now','-5 seconds'))")
+        c.commit()
+        j = json.loads(self.pagina("stato.php", {"s": "invivo1,versio1,../x"}))["prove"]
+        self.assertEqual(set(j), {"invivo1", "versio1"})
+        self.assertEqual((j["invivo1"]["testo"], j["invivo1"]["perc"], j["versio1"]["stato"]), ("Il browser visita la pagina", 25, "ready"))
+        self.assertIn('data-vivo="invivo1"', self.pagina("index.php"))
+        c.execute("DELETE FROM snapshots WHERE short='invivo1'")
+        c.commit()
+        r = self.php("-r", 'require $argv[1]."/config.php"; require $argv[1]."/lib.php"; echo chain_tags("versio1");', self.app)
+        self.assertEqual(r.stdout, "clima")
+        c.close()
 
     def test_recupero_conta_dall_avvio(self):
         sql = re.search(r'query\("(SELECT short FROM snapshots WHERE status=.*?)"\)->fetchAll', (APP / "cron-snapper.sh").read_text(), re.S)

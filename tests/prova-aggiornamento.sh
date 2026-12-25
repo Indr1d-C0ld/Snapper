@@ -18,7 +18,8 @@ sqlite3 /srv/snapshots/snapper.db "
   CREATE TABLE snapshots(id INTEGER PRIMARY KEY, short TEXT UNIQUE NOT NULL, url TEXT NOT NULL, title TEXT,
     ts DATETIME DEFAULT CURRENT_TIMESTAMP, status TEXT DEFAULT 'pending', size_bytes INTEGER DEFAULT 0, status_msg TEXT);
   CREATE VIRTUAL TABLE snapshots_fts USING fts5(short UNINDEXED, title, url, body, tokenize='porter');
-  INSERT INTO snapshots(short,url,status) VALUES('vecchia','https://example.org/','ready'),('incoda1','https://example.org/','pending');"
+  INSERT INTO snapshots(short,url,status) VALUES('vecchia','https://example.org/','ready'),('incoda1','https://example.org/','pending');
+  INSERT INTO snapshots_fts VALUES('vecchia','Titolo','https://example.org/','Le guerre in città');"
 touch /srv/snapshots/.queue.lock
 chown -R www-data:www-data "$APP" /srv/snapshots /var/www/html/archives
 runuser -u www-data -- php "$APP/migrate.php" >/dev/null
@@ -48,7 +49,7 @@ vecchio
 echo "=== --prova non cambia nulla"
 bash "$A" --prova
 vecchio
-if sqlite3 /srv/snapshots/snapper.db 'SELECT sealed_at FROM snapshots' 2>/dev/null; then exit 1; fi
+if sqlite3 /srv/snapshots/snapper.db 'SELECT tappa FROM snapshots' 2>/dev/null; then exit 1; fi
 
 echo "=== una cattura in corso ferma l'aggiornamento"
 runuser -u www-data -- bash -c "exec -a '$APP/worker.sh' sleep 300" & sleep 1
@@ -70,6 +71,10 @@ bash "$A"
 nuovo
 
 [ "$(righe)" = "$R" ]
+# l'indice ricostruito conserva il testo e trova accenti e plurali
+cerca(){ runuser -u www-data -- php -r 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; echo cerca_prove(db(), $argv[2], "", 9)["total"];' "$APP" "$1"; }
+[ "$(cerca 'citta guerra')" = 1 ] && [ "$(cerca zibaldone)" = 0 ]
+[ "$(sqlite3 /srv/snapshots/snapper.db 'SELECT count(*) FROM snapshots_fts')" = 1 ]
 [ "$(sha256sum "$APP/config.php")" = "$C" ]
 [ -z "$(find /var/tmp -maxdepth 1 -name 'snapper-aggiorna.*')" ]
 [ "$(stat -c %a /var/backups/snapper-aggiornamenti)" = 700 ]

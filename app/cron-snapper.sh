@@ -30,8 +30,8 @@ foreach ($due as $w) {
     $r->execute([$w["last_short"]]);
     $parent = ($r->fetch()["p"] ?? null) ?: $w["last_short"];
   }
-  $pdo->prepare("INSERT INTO snapshots(short,url,title,status,parent_short,source) VALUES(?,?,?,?,?,?)")
-      ->execute([$new, $w["url"], $w["title"], "pending", $parent, "watch"]);
+  $pdo->prepare("INSERT INTO snapshots(short,url,title,status,parent_short,source,tags) VALUES(?,?,?,?,?,?,?)")
+      ->execute([$new, $w["url"], $w["title"], "pending", $parent, "watch", chain_tags($parent)]);
   $pdo->prepare("UPDATE watches SET last_run=CURRENT_TIMESTAMP, last_short=? WHERE id=?")
       ->execute([$new, $w["id"]]);
   echo "watch {$w[id]} -> $new\n";

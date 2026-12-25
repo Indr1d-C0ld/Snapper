@@ -434,7 +434,8 @@ if (isset($_GET['site'])) {
               $s = $pdo->prepare("SELECT p.url, p.local, p.status, p.size, p.depth, p.title, snippet(site_pages_fts, 3, '«', '»', '…', 12) ex
                                   FROM site_pages_fts f JOIN site_pages p ON p.short = f.short AND p.url = f.url
                                   WHERE site_pages_fts MATCH ? AND f.short = ? ORDER BY bm25(site_pages_fts) LIMIT 200");
-              $s->execute([$q, $short]);
+              require_once __DIR__ . '/cercalib.php';
+              $s->execute([cerca_analizza($pdo, $q, 'site_pages_vocab')['match'], $short]);
           } else {
               $s = $pdo->prepare("SELECT url, local, status, size, depth, title, note FROM site_pages WHERE short=? AND type='html'
                                   ORDER BY note IS NOT NULL, depth, url LIMIT ? OFFSET ?");

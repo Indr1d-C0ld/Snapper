@@ -31,6 +31,9 @@ if ($q !== '') {
 if (($_POST['view'] ?? '') === 'ledger') {
     $params['view'] = 'ledger';
 }
+if (($_POST['ord'] ?? '') === 'pertinenza') {
+    $params['ord'] = 'pertinenza';
+}
 $page = (int)($_POST['page'] ?? 1);
 if ($page > 1) {
     $params['page'] = $page;

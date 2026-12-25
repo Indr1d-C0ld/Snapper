@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
+require __DIR__ . '/cercalib.php';
 require_login();
 
 $csrf  = csrf_token();
@@ -13,35 +14,10 @@ $off   = ($page - 1) * $per;
 
 $pdo = db();
 
-if ($q !== '') {
-    $cnt = $pdo->prepare("SELECT COUNT(*) c FROM snapshots_fts f
-                          JOIN snapshots s ON s.short = f.short
-                          WHERE snapshots_fts MATCH :qq");
-    try {
-        $cnt->execute([':qq' => $q]);
-        $total = (int)$cnt->fetch()['c'];
-        $st = $pdo->prepare("SELECT s.* FROM snapshots_fts f
-                             JOIN snapshots s ON s.short = f.short
-                             WHERE snapshots_fts MATCH :qq
-                             ORDER BY s.ts DESC LIMIT :lim OFFSET :off");
-        $st->bindValue(':qq', $q);
-        $st->bindValue(':lim', $per, PDO::PARAM_INT);
-        $st->bindValue(':off', $off, PDO::PARAM_INT);
-        $st->execute();
-        $rows = $st->fetchAll();
-    } catch (Throwable $e) {
-        $rows = [];
-        $total = 0;
-        $searchError = 'Sintassi di ricerca non valida.';
-    }
-} else {
-    $total = (int)$pdo->query("SELECT COUNT(*) c FROM snapshots")->fetch()['c'];
-    $st = $pdo->prepare("SELECT * FROM snapshots ORDER BY ts DESC LIMIT :lim OFFSET :off");
-    $st->bindValue(':lim', $per, PDO::PARAM_INT);
-    $st->bindValue(':off', $off, PDO::PARAM_INT);
-    $st->execute();
-    $rows = $st->fetchAll();
-}
+$ord  = ($_GET['ord'] ?? '') === 'pertinenza' ? 'pertinenza' : '';
+$ris  = cerca_prove($pdo, $q, $ord, $per, $off);
+[$rows, $total, $searchError] = [$ris['rows'], $ris['total'], $ris['error']];
+$tutte = etichette_tutte($pdo);
 
 // prove di tipo Wikipedia: niente screenshot/PDF, ma un dossier della voce
 $wikiOf = [];
@@ -61,8 +37,8 @@ $flash   = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
 /** costruisce un URL mantenendo i parametri correnti */
-$mkurl = function (array $ov) use ($q, $view, $page): string {
-    $p = array_merge(['q' => $q, 'view' => $view, 'page' => $page], $ov);
+$mkurl = function (array $ov) use ($q, $view, $page, $ord): string {
+    $p = array_merge(['q' => $q, 'view' => $view, 'page' => $page, 'ord' => $ord], $ov);
     $p = array_filter($p, fn($v) => $v !== '' && $v !== null);
     return 'index.php?' . http_build_query($p);
 };
@@ -83,6 +59,8 @@ layout_masthead('sheet');
       <input id="url" type="url" name="url" placeholder="https://esempio.com/pagina" required>
       <label for="title">Titolo (opzionale)</label>
       <input id="title" type="text" name="title" placeholder="Etichetta da mostrare nel provino">
+      <label for="tags">Etichette (opzionali)</label>
+      <input id="tags" type="text" name="tags" maxlength="900" placeholder="clima, comune di roma">
       <label style="display:flex;gap:.4rem;align-items:center;font-weight:400">
         <input type="checkbox" name="watch" value="1" style="width:auto">
         Osserva e ri-cattura ogni
@@ -96,20 +74,36 @@ layout_masthead('sheet');
   </div>
 
   <div class="panel">
-    <h2>Ricerca full-text</h2>
+    <h2>Ricerca</h2>
     <form method="get">
       <input type="hidden" name="view" value="<?= h($view) ?>">
-      <label for="q">Testo, "frasi", prefissi*</label>
-      <input id="q" name="q" type="search" value="<?= h($q) ?>" placeholder='guerra OR clima  "parola esatta"  cli*'>
+      <label for="q">Parole nel testo, nel titolo, nelle note</label>
+      <input id="q" name="q" type="search" maxlength="200" value="<?= h($q) ?>" placeholder='delibera "piano regolatore" -bozza'>
+      <label class="riga"><input type="checkbox" name="ord" value="pertinenza"<?= $ord ? ' checked' : '' ?>> Prima i risultati più pertinenti</label>
       <button type="submit">Cerca</button>
       <?php if ($q !== ''): ?>
         <a class="hint" href="index.php?view=<?= h($view) ?>">Azzera ricerca</a>
       <?php endif; ?>
-      <span class="hint">Operatori <code>AND</code> <code>OR</code> <code>NOT</code>;
-        frasi tra virgolette; prefissi con <code>*</code>.</span>
+      <details class="hint"><summary>Come si cerca</summary>
+        <p>Accenti, maiuscole, singolare e plurale non contano: <code>citta</code> trova «città», <code>guerra</code> trova «guerre».</p>
+        <p><code>"frase esatta"</code> · <code>archivi*</code> parole che iniziano così · <code>-parola</code> da escludere ·
+          <code>OR</code> e parentesi per le alternative.</p>
+        <p>Filtri: <code>etichetta:clima</code> · <code>sito:comune.roma.it</code> · <code>tipo:pagina|sito|wiki|pdf</code> ·
+          <code>stato:rivedere|selezionata|errore|attesa</code> · <code>dal:2026-04</code> · <code>al:2026-05-31</code> ·
+          <code>titolo:bilancio</code> · <code>nota:avvocato</code>.</p>
+      </details>
     </form>
   </div>
 </div>
+
+<nav class="chips filtri" aria-label="Filtri rapidi">
+  <?php foreach (['' => 'Tutte', 'stato:selezionata' => 'Selezionate', 'stato:rivedere' => 'Da rivedere', 'tipo:pagina' => 'Pagine', 'tipo:sito' => 'Siti', 'tipo:wiki' => 'Wikipedia'] as $f => $l): ?>
+  <a class="chip<?= $q === $f ? ' on' : '' ?>" href="<?= h($mkurl(['q' => $f, 'page' => 1])) ?>"><?= $l ?></a>
+  <?php endforeach; ?>
+  <?php foreach ($tutte as $t => $n): $f = 'etichetta:' . (str_contains((string)$t, ' ') ? "\"$t\"" : $t); ?>
+  <a class="chip et<?= $q === $f ? ' on' : '' ?>" href="<?= h($mkurl(['q' => $f, 'page' => 1])) ?>"><?= h((string)$t) ?> <small><?= $n ?></small></a>
+  <?php endforeach; ?>
+</nav>
 
 <div class="toolbar">
   <span class="count">
@@ -127,7 +121,8 @@ layout_masthead('sheet');
 <?php if (!empty($searchError)): ?><p class="flash"><?= h($searchError) ?></p><?php endif; ?>
 
 <?php if (!$rows): ?>
-  <div class="empty">Nessuna prova in archivio<?= $q !== '' ? ' per questa ricerca' : '' ?>.</div>
+  <div class="empty">Nessuna prova in archivio<?= $q !== '' ? ' per questa ricerca' : '' ?>.
+    <?php if ($ris['forse']): ?><br>Forse cercavi <a href="<?= h($mkurl(['q' => $ris['forse'], 'page' => 1])) ?>"><b><?= h($ris['forse']) ?></b></a>?<?php endif; ?></div>
 
 <?php elseif ($view === 'sheet'): ?>
   <section class="sheet" id="grid">
@@ -143,7 +138,7 @@ layout_masthead('sheet');
       $thumb = $hasShot && is_file(DATA_DIR . "/$short/thumb.webp") ? 'thumb.webp' : 'shot.png';
       $hasWarc = $hasShot && is_file(DATA_DIR . "/$short/warc/$short.warc.gz");
   ?>
-    <figure class="frame <?= $pinned ? 'pinned' : '' ?>" data-text="<?= h($dom . ' ' . ($r['title'] ?? '') . ' ' . $r['url']) ?>">
+    <figure id="p-<?= h($short) ?>" class="frame <?= $pinned ? 'pinned' : '' ?>" data-text="<?= h($dom . ' ' . ($r['title'] ?? '') . ' ' . $r['url']) ?>">
       <span class="no">#<?= str_pad((string)$n, 3, '0', STR_PAD_LEFT) ?></span>
       <form class="pin" action="pin.php" method="post" title="Segna come selezionata">
         <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
@@ -152,12 +147,13 @@ layout_masthead('sheet');
         <input type="hidden" name="q" value="<?= h($q) ?>">
         <input type="hidden" name="view" value="<?= h($view) ?>">
         <input type="hidden" name="page" value="<?= $page ?>">
+        <input type="hidden" name="ord" value="<?= h($ord) ?>">
         <button type="submit" aria-label="selezione">
           <svg viewBox="0 0 30 30"><ellipse class="ring" cx="15" cy="15" rx="12" ry="9"/></svg>
         </button>
       </form>
 
-      <a class="thumb <?= $hasShot ? '' : 'empty' ?>" href="<?= $base ?>/" target="_blank" rel="noopener noreferrer">
+      <a class="thumb <?= $hasShot ? '' : 'empty' ?>" href="scheda.php?s=<?= h($short) ?>">
         <?php if ($hasShot): ?>
           <img loading="lazy" src="<?= $base ?>/<?= $thumb ?>" alt="Anteprima di <?= h($dom) ?>">
         <?php else: ?>
@@ -179,10 +175,15 @@ layout_masthead('sheet');
           </span>
         </span>
         <?php if (!empty($r['title'])): ?><span class="ttl"><?= h($r['title']) ?></span><?php endif; ?>
+        <?php if (in_array($st, ['pending', 'running'], true)) echo vivo_html($r); ?>
+        <?php if (($es = cerca_estratto($r['estratto'] ?? '')) !== ''): ?><span class="estr"><?= $es ?></span><?php endif; ?>
+        <?php if (!empty($r['tags'])): ?><span class="chips"><?php foreach (explode(',', $r['tags']) as $t): ?><a class="chip et" href="<?= h(etichetta_url($t)) ?>"><?= h($t) ?></a><?php endforeach; ?></span><?php endif; ?>
         <?php if (!empty($r['status_msg'])): ?><span class="ttl" style="color:var(--fog)"><?= h($r['status_msg']) ?></span><?php endif; ?>
       </figcaption>
 
       <div class="ops">
+        <a href="scheda.php?s=<?= h($short) ?>">Scheda</a>
+        <?php if ($st === 'ready' && !$isWiki && !$isSite): ?><a href="<?= $base ?>/" target="_blank" rel="noopener">Copia</a><?php endif; ?>
         <?php if ($isSite): ?>
         <a href="<?= $base ?>/" target="_blank" rel="noopener">Indice</a>
         <a href="<?= $base ?>/warc/<?= h(rawurlencode($short)) ?>.warc.gz" target="_blank" rel="noopener">WARC</a>
@@ -238,7 +239,7 @@ layout_masthead('sheet');
         $isWiki = in_array($r['kind'] ?? 'page', ['wiki', 'wikiexport'], true);
         $isSite = ($r['kind'] ?? 'page') === 'site';
     ?>
-      <tr data-text="<?= h(host_of($r['url']) . ' ' . ($r['title'] ?? '') . ' ' . $r['url']) ?>">
+      <tr id="p-<?= h($short) ?>" data-text="<?= h(host_of($r['url']) . ' ' . ($r['title'] ?? '') . ' ' . $r['url']) ?>">
         <td class="nowrap">#<?= str_pad((string)$n, 3, '0', STR_PAD_LEFT) ?></td>
         <td class="mini">
           <?php if ($st === 'ready' && $isSite): ?>
@@ -254,10 +255,13 @@ layout_masthead('sheet');
           <b><?= h(host_of($r['url'])) ?></b><br>
           <a class="u" href="<?= h($r['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($r['url']) ?></a>
         </td>
-        <td><?= h($r['title'] ?? '') ?></td>
+        <td class="tit"><a href="scheda.php?s=<?= h($short) ?>"><?= h(($r['title'] ?? '') ?: 'Scheda') ?></a>
+          <?php if (($es = cerca_estratto($r['estratto'] ?? '')) !== ''): ?><span class="estr"><?= $es ?></span><?php endif; ?>
+          <?php if (!empty($r['tags'])): ?><span class="chips"><?php foreach (explode(',', $r['tags']) as $t): ?><a class="chip et" href="<?= h(etichetta_url($t)) ?>"><?= h($t) ?></a><?php endforeach; ?></span><?php endif; ?></td>
         <td class="nowrap col-sec"><?= h(human_size((int)($r['size_bytes'] ?? 0))) ?></td>
         <td class="nowrap col-sec"><?= h((string)($r['http_status'] ?? '')) ?></td>
         <td class="nowrap"><?= status_stamp($st, $r['quality'] ?? null) ?>
+          <?php if (in_array($st, ['pending', 'running'], true)) echo vivo_html($r); ?>
           <?php if (!empty($r['status_msg'])): ?><br><span class="u" style="color:var(--fog)"><?= h($r['status_msg']) ?></span><?php endif; ?>
         </td>
         <td class="dl">
@@ -310,14 +314,14 @@ layout_masthead('sheet');
 
 </div>
 
+<script src="/snapper/assets/dalvivo.js"></script>
 <script>
 // filtro rapido lato client (nasconde righe/fotogrammi non corrispondenti)
 (function () {
   const flt = document.getElementById('flt');
-  const items = document.querySelectorAll('#grid [data-text]');
   flt.addEventListener('input', function (e) {
     const q = e.target.value.toLowerCase();
-    items.forEach(function (el) {
+    document.querySelectorAll('#grid [data-text]').forEach(function (el) {
       el.style.display = el.dataset.text.toLowerCase().includes(q) ? '' : 'none';
     });
   });

@@ -1021,8 +1021,8 @@ function site_enqueue(PDO $pdo, string $url, array $o, string $source = 'web', ?
     $short = safe_short(7);
     $host = crawl_host($url);
     $pdo->beginTransaction();
-    $pdo->prepare("INSERT INTO snapshots(short, url, title, status, source, kind, parent_short) VALUES(?,?,?,'pending',?,'site',?)")
-        ->execute([$short, $url, "Sito · $host", mb_substr($source, 0, 64), $parent]);
+    $pdo->prepare("INSERT INTO snapshots(short, url, title, status, source, kind, parent_short, tags) VALUES(?,?,?,'pending',?,'site',?,?)")
+        ->execute([$short, $url, "Sito · $host", mb_substr($source, 0, 64), $parent, chain_tags($parent)]);
     $pdo->prepare('INSERT INTO site_jobs(short, url, options) VALUES(?,?,?)')
         ->execute([$short, $url, json_encode($o, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
     $pdo->commit();

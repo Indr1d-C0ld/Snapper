@@ -20,6 +20,10 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 |---|---|
 | ![Le risposte archiviate, una per riga](docs/img/warc.jpg) | ![Impronta, marca temporale e file della prova](docs/img/scheda.jpg) |
 
+| Scheda di una prova | Ricerca |
+|---|---|
+| ![Dati, integrità, etichette, versioni e testo cambiato](docs/img/scheda-prova.jpg) | ![Risultati con le parole trovate in evidenza](docs/img/ricerca.jpg) |
+
 | Verbale di acquisizione | Verifica pubblica |
 |---|---|
 | ![Dati, impronte e marche di una cattura](docs/img/verbale.jpg) | ![I file scelti si confrontano nel browser](docs/img/verifica.jpg) |
@@ -40,8 +44,8 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 - **Giudizio di qualità**: errori dell'applicazione, controlli anti-bot e pagine
   vuote sono «Da rivedere» e non ricevono la marca temporale.
 - **Metadati HTTP**: stato finale, URL dopo i redirect, `content-type`.
-- **Ricerca full-text** FTS5 (operatori `AND`/`OR`/`NOT`, frasi, prefissi) su
-  titolo, URL e corpo del testo; OCR di fallback (`tesseract`) per le pagine
+- **Ricerca** (FTS5) su testo, titolo, URL, etichette e note, che tollera accenti e
+  singolare/plurale italiani, con filtri ed estratti. Vedi [Cercare](#cercare). OCR di fallback (`tesseract`) per le pagine
   senza testo estraibile.
 - **Integrità**: `SHA256SUMS` di tutti i file della prova (copia statica e WARC
   compresi; esclusi solo la scheda `index.*`, il manifesto e lo ZIP) e, se `ots` è installato,
@@ -56,6 +60,11 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   viene marcata `error` invece di archiviare (e marcare temporalmente) la
   schermata d'errore del browser. Una risposta `4xx`/`5xx` resta archiviabile —
   è una prova legittima — ma viene etichettata.
+- **Scheda di ogni prova** (`scheda.php`): dati di acquisizione, file, marche, tutte le
+  versioni dello stesso indirizzo e il **testo cambiato** fra due di esse.
+- **Etichette e note**: stanno solo nel database, non toccano i file della prova né il
+  verbale. Una ri-cattura eredita le etichette, non la nota.
+- **Avanzamento dal vivo**: tappa, tempo trascorso e posto in coda, senza ricaricare.
 - **Versioni & diff visivo**: «ri-cattura» crea una nuova versione concatenata;
   Snapper calcola la percentuale di pixel cambiati e produce un `diff.png`.
 - **Watch programmati**: osserva un URL e ri-catturalo ogni N ore (pagina di
@@ -65,6 +74,30 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   anche sotto richieste simultanee; recupero dei worker interrotti.
 - **Due viste**: *Provino* (griglia di fotogrammi) e *Registro* (tabella),
   paginazione, filtro rapido lato client, stampa come contact sheet.
+
+## Cercare
+
+Accenti e maiuscole non contano, e una parola trova anche singolare, plurale, maschile
+e femminile: `citta` → «città», `guerra` → «guerre», `banca` → «banche». Le forme dei
+verbi no: per quelle c'è l'asterisco. Se non si trova nulla, Snapper propone la parola
+più simile presente in archivio.
+
+| Si scrive | Trova |
+|---|---|
+| `delibera bilancio` | entrambe le parole, in qualsiasi forma |
+| `"piano regolatore"` | la frase esatta |
+| `archivi*` | le parole che iniziano così |
+| `delibera -bozza` | senza la seconda parola (anche `NOT`) |
+| `(clima OR meteo) roma` | alternative |
+| `etichetta:clima`, `etichetta:"comune di roma"` | prove con quell'etichetta |
+| `titolo:bilancio`, `nota:avvocato` | solo nel titolo o nella nota |
+| `sito:comune.roma.it` | indirizzo di partenza o finale |
+| `tipo:` | `pagina`, `sito`, `wiki`, `pdf` |
+| `stato:` | `pronta`, `attesa`, `errore`, `rivedere`, `selezionata` |
+| `dal:2026-04`, `al:2026-05-31` | data: anno, mese o giorno |
+
+Un filtro si esclude con il meno: `-etichetta:clima`. La ricerca dentro un singolo sito
+tollera le stesse forme, ma non ha filtri.
 
 ## Sicurezza dell'accesso
 
@@ -101,7 +134,10 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 |---|---|
 | `app/index.php` | Provino / Registro, ricerca, form di archiviazione, azioni |
 | `app/watches.php` | gestione dei watch: aggiunta, pausa, intervallo, «cattura ora», rimozione |
-| `app/save.php` `resnap.php` `pin.php` `delete.php` | azioni POST (con CSRF) |
+| `app/save.php` `resnap.php` `pin.php` `nota.php` `delete.php` | azioni POST (con CSRF) |
+| `app/scheda.php` | scheda di una prova: dati, integrità, versioni, confronto del testo, etichette e nota |
+| `app/cercalib.php` | ricerca, indici ed etichette (solo include) |
+| `app/stato.php`, `app/assets/dalvivo.js` | avanzamento delle catture in corso |
 | `app/login.php` `logout.php` | autenticazione (bcrypt + TOTP opzionale + throttling) |
 | `app/lib.php` | anti-SSRF, TOTP, throttling, coda, helper di presentazione, layout/tema |
 | `app/config.sample.php` | modello di configurazione (copia in `config.php`) |
@@ -156,8 +192,9 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   (`page`, `wiki`, `site`), `started_at` (avvio effettivo), `quality` (`ok`, `http`,
   `bloccata`, `errore`, `vuota`, `parziale`), `manifest_sha` (impronta del manifesto),
   `rfc3161_at` (ora della marca), `verify_code` (codice della verifica pubblica),
-  `sealed_at` e `sealed_ots` (sigillo tardivo).
-- `snapshots_fts` — indice FTS5 (`title`, `url`, `body`).
+  `sealed_at` e `sealed_ots` (sigillo tardivo), `tappa` (a che punto è la cattura).
+- `snapshots_fts` — indice FTS5 (`title`, `url`, `body`, `tags`, `note`);
+  `snapshots_vocab` — le parole che contiene, usate per trovare le forme affini.
 - `watches` — URL osservati: `url`, `title`, `every_hours`, `last_run`,
   `last_short`, `enabled`.
 - `api_tokens` — token dell'API: solo l'impronta SHA-256, `scopes`,
@@ -434,7 +471,7 @@ utente systemd effimero senza accesso ai dati.
 | `?a=watch` | POST `{url, every_hours, title?}` | capture | osserva e ricattura periodicamente |
 | `?a=status&short=` | GET | read | stato di una prova |
 | `?a=recent&limit=` | GET | read | ultime prove |
-| `?a=search&q=` | GET | read | ricerca full-text con estratti, ordinata per pertinenza |
+| `?a=search&q=` | GET | read | stessa [ricerca](#cercare) dell'interfaccia, per pertinenza, con estratti; `suggestion` se non trova nulla |
 | `?a=events&since=` | GET | read | catture concluse dopo il cursore `done_at\|short` |
 | `?a=health` | GET | read | coda, archivio, OTS, ultimo backup, disco, catture per origine |
 

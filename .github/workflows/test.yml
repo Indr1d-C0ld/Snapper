@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        prima: ['4665eeb', 'ca92ac0']      # senza e con il browser isolato
+        prima: ['4665eeb', 'ca92ac0', '5ff2a45']      # senza e con il browser isolato, con il verbale
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

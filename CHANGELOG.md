@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-25 — Archivio consultabile
+
+**Per aggiornare**: `deploy/aggiorna.sh`. A mano: `migrate.php` va eseguito *prima* di
+copiare gli altri file (colonna `tappa`, indici di ricerca ricostruiti dal loro stesso
+contenuto; la versione precedente continua a funzionare anche con i nuovi indici).
+
+- **Scheda di ogni prova**: acquisizione, file, integrità, versioni dello stesso
+  indirizzo e confronto del testo fra due versioni. Dal provino la miniatura apre la
+  scheda; la copia archiviata è sotto «Copia».
+- **Etichette e note**, cercabili; le ri-catture ereditano le etichette.
+- **Ricerca italiana**: ignora accenti e maiuscole, unisce singolare e plurale, evidenzia
+  le parole trovate, propone una correzione. Filtri `etichetta:`, `sito:`, `tipo:`,
+  `stato:`, `dal:`, `al:`, `titolo:`, `nota:`. Prima l'indice usava radici inglesi.
+- La ricerca non risponde più «sintassi non valida» per un apostrofo o un trattino.
+- **Avanzamento dal vivo** delle catture in corso nel provino, nel registro e nella scheda.
+- API: `tags`, `note` e `stage` nello stato di una prova; `total` e `suggestion` nella ricerca.
+- Telefono: il menu non fa più scorrere la pagina di lato.
+
 ## 2026-12-24 — Valore di prova
 
 **Per aggiornare**: `deploy/aggiorna.sh`, poi una volta sola

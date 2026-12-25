@@ -135,6 +135,10 @@ if [ "$USE_PROXY" = "1" ]; then
   log "proxy filtrante sulla porta $PROXY_PORT"
 fi
 
+# avanzamento dal vivo: solo per l'interfaccia, un errore qui non conta
+tappa(){ "$PHP" -r 'echo json_encode(["tappa"=>$argv[1]]);' "$1" | "$PHP" "$DBHELP" tappa "$SHORT" 2>/dev/null || true; }
+tappa "1/6 Contatto il sito"
+
 # ---- 0) preflight HTTP: stato, url finale, content-type ------------------
 HTTP_CODE=""; FINAL_URL=""; CTYPE=""; CAP_WARN=""
 if [ -n "$CURL" ]; then
@@ -173,6 +177,7 @@ case "${CTYPE,,}" in application/pdf*|application/x-pdf*) IS_PDF=1 ;; esac
 
 # ---- 1) un PDF e' gia' il documento: si conserva l'originale, intatto ------
 if [ "$IS_PDF" -eq 1 ] && [ "${HTTP_CODE:-0}" -lt 400 ]; then
+  tappa "2/6 Scarico il PDF"
   "$CURL" -sS -A "$UA" -L --max-redirs 5 --connect-timeout 15 --max-time 300 --max-filesize 524288000 \
     -D "$ROOT/intestazioni.txt" -o "$ROOT/page.pdf" "${FINAL_URL:-$URL}" 2>>"$LOG" || log "download del PDF fallito"
   head -c 1024 "$ROOT/page.pdf" 2>/dev/null | grep -qa '%PDF-' || fail "il server dichiara un PDF ma il file non lo e'"
@@ -190,6 +195,7 @@ if [ "$IS_PDF" -eq 1 ] && [ "${HTTP_CODE:-0}" -lt 400 ]; then
   log "PDF originale conservato"
 else
   # ---- 2) la pagina viva, in una sola sessione di Chromium -----------------
+  tappa "2/6 Il browser visita la pagina"
   CAP=(python3 "$APPDIR/capture.py" run "$ROOT" "$URL")
   [ -n "$PROXY_PORT" ] && CAP+=(--proxy-port "$PROXY_PORT")
   [ -n "$PROXY_SOCK" ] && CAP+=(--proxy-socket "$PROXY_SOCK" --service "${SNAPPER_BROWSER:-/run/snapper-browser.sock}")
@@ -217,6 +223,7 @@ else
   fi
 
   # ---- 3) copia statica navigabile (wget) ----------------------------------
+  tappa "3/6 Copio la pagina e le sue risorse"
   if [ -n "$WGET" ]; then
     WGET_OPTS=(
       --no-verbose --page-requisites --convert-links --adjust-extension
@@ -235,6 +242,7 @@ else
   [ -n "$ENTRY" ] && REL="${ENTRY#"${ROOT}"/site/}"
 
   # ---- 4) pagina in un solo file: monolith, altrimenti il DOM dopo il JavaScript
+  tappa "4/6 Compongo la pagina in un solo file"
   SF="$ROOT/page.singlefile.html"
   if [ -n "$MONOLITH" ]; then
     run_t 120 "$MONOLITH" -o "$SF" "${FINAL_URL:-$URL}" 2>>"$LOG" || log "monolith fallito"
@@ -276,6 +284,7 @@ CAP_OK=0
 if [ -n "$QMSG" ] && [ "$QUALITY" != "http" ]; then CAP_WARN="$QMSG${CAP_WARN:+; $CAP_WARN}"; log "WARN $SHORT :: qualita' $QUALITY: $QMSG"; fi
 
 # ---- 8) diff visivo con la versione precedente della stessa catena ----
+tappa "5/6 Controlli e confronto"
 DIFF_PCT=""
 PREV="$("$PHP" -r '
   require $argv[2]."/config.php";
@@ -363,6 +372,7 @@ if [ -s "$ROOT/.home/proxy.log" ] && grep -q '^BLOCCATA ' "$ROOT/.home/proxy.log
 fi
 
 # ---- 10) SHA256SUMS + OpenTimestamps ------------------------
+tappa "6/6 Impronte e marca temporale"
 # Tutti i file della prova, copia statica e WARC compresi. Fuori restano solo la
 # scheda (index.*, che ots-upgrade.sh aggiorna), il manifesto stesso e lo ZIP.
 OTS_STATUS="none"

@@ -6,6 +6,7 @@ declare(strict_types=1);
  *   op = meta   -> {final_url,http_status,content_type}
  *   op = ready  -> {title,size_bytes,sha256,capture_ms,ots_status,body_file}
  *   op = error  -> {msg}
+ *   op = tappa  -> {tappa}   a che punto e' la cattura
  *   op = get    -> stampa JSON della riga (per leggere il titolo manuale)
  */
 
@@ -75,13 +76,8 @@ switch ($op) {
             $short,
         ]);
 
-        $t = $pdo->prepare('SELECT COALESCE(title,\'\') t, url FROM snapshots WHERE short=?');
-        $t->execute([$short]);
-        $r = $t->fetch() ?: ['t' => '', 'url' => ''];
-
-        $pdo->prepare('DELETE FROM snapshots_fts WHERE short=?')->execute([$short]);
-        $pdo->prepare('INSERT INTO snapshots_fts(short,title,url,body) VALUES(?,?,?,?)')
-            ->execute([$short, $r['t'], $r['url'], $body]);
+        require_once __DIR__ . '/cercalib.php';
+        cerca_indicizza($pdo, $short, $body);
 
         // marca RFC 3161, verbale e codice di verifica: la prova e' gia' valida
         // e registrata, un guasto qui non la deve compromettere
@@ -92,6 +88,11 @@ switch ($op) {
         } catch (Throwable $e) {
             fwrite(STDERR, 'completamento della prova: ' . $e->getMessage() . "\n");
         }
+        break;
+
+    case 'tappa':
+        $pdo->prepare("UPDATE snapshots SET tappa=? WHERE short=? AND status='running'")
+            ->execute([mb_substr((string)($in['tappa'] ?? ''), 0, 80), $short]);
         break;
 
     case 'error':

@@ -21,6 +21,7 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only');
 }
 require __DIR__ . '/config.php';
+require __DIR__ . '/cercalib.php';
 
 $args  = array_slice($argv, 1);
 $apply = in_array('--apply', $args, true);
@@ -61,9 +62,7 @@ foreach ($rows as $r) {
 
     if ($apply) {
         $body = (string)file_get_contents($txt, false, null, 0, 5_242_880);
-        $pdo->prepare('DELETE FROM snapshots_fts WHERE short=?')->execute([$short]);
-        $pdo->prepare('INSERT INTO snapshots_fts(short,title,url,body) VALUES(?,?,?,?)')
-            ->execute([$short, $r['title'], $r['url'], $body]);
+        cerca_indicizza($pdo, $short, $body);
     }
     $fixed++;
 }

@@ -174,15 +174,15 @@ function with_queue_lock(callable $fn, callable $fallback)
  * MAX_CONCURRENCY; altrimenti resta in coda (lo raccoglie drain.php/cron).
  * @return array{0:string,1:bool}  [short, avviato_subito]
  */
-function enqueue_capture(string $url, ?string $title, ?string $parentShort = null, string $source = 'web'): array
+function enqueue_capture(string $url, ?string $title, ?string $parentShort = null, string $source = 'web', ?string $tags = null): array
 {
     $pdo   = db();
     $short = safe_short(7);
     $title = ($title !== null && trim($title) !== '') ? trim($title) : null;
     $source = mb_substr($source, 0, 64);
 
-    $pdo->prepare('INSERT INTO snapshots(short, url, title, status, parent_short, source) VALUES(?,?,?,?,?,?)')
-        ->execute([$short, $url, $title, 'pending', $parentShort, $source]);
+    $pdo->prepare('INSERT INTO snapshots(short, url, title, status, parent_short, source, tags) VALUES(?,?,?,?,?,?,?)')
+        ->execute([$short, $url, $title, 'pending', $parentShort, $source, $tags ?? chain_tags($parentShort)]);
 
     // Conteggio e avvio devono essere atomici fra i vari punti d'ingresso,
     // altrimenti due richieste simultanee leggono lo stesso conteggio e
@@ -201,6 +201,19 @@ function chain_parent(string $short): string
     $st->execute([$short]);
     $row = $st->fetch();
     return $row ? (string)$row['p'] : $short;
+}
+
+/** etichette dell'ultima versione della catena: una ri-cattura le eredita */
+function chain_tags(?string $parent): ?string
+{
+    if ($parent === null) {
+        return null;
+    }
+    $st = db()->prepare('SELECT tags FROM snapshots WHERE short=? OR parent_short=? ORDER BY ts DESC, id DESC LIMIT 1');
+    $st->execute([$parent, $parent]);
+    $row = $st->fetch();
+    $st->closeCursor();
+    return $row ? $row['tags'] : null;
 }
 
 /* ---- Throttling login (per IP, su file) ---------------------------- */
@@ -333,6 +346,14 @@ function status_stamp(string $status, ?string $quality = null): string
         'error'   => '<span class="stamp err">Velato</span>',
         default   => '<span class="stamp">' . h($status) . '</span>',
     };
+}
+
+/** avanzamento di una cattura in corso; lo tiene aggiornato assets/dalvivo.js */
+function vivo_html(array $r): string
+{
+    $t = preg_replace('~^\d/\d ~', '', (string)($r['tappa'] ?? ''));
+    return '<span class="vivo" data-vivo="' . h($r['short']) . '" data-stato="' . h($r['status']) . '"><progress class="vivo-b" max="100"></progress>'
+        . '<span class="vivo-t">' . h($r['status'] === 'pending' ? 'In coda' : ($t ?: 'In corso')) . '</span></span>';
 }
 
 /* ---- Layout condiviso (tema "Camera Oscura / Provino") ----------- */
