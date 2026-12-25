@@ -108,8 +108,8 @@ function cerca_simile(object $pdo, string $w, string $vocab): ?string
     if ($n < 4 || $n > 30 || !preg_match('/^[a-z]+$/', $w)) {
         return null;
     }
-    $s = $pdo->prepare("SELECT term, doc FROM $vocab WHERE length(term) BETWEEN ? AND ? AND term GLOB ? ORDER BY doc DESC LIMIT 50000");
-    $s->execute([$n - 2, $n + 2, $w[0] . '*']);
+    $s = $pdo->prepare("SELECT term, doc FROM $vocab WHERE length(term) BETWEEN " . ($n - 2) . ' AND ' . ($n + 2) . " AND term GLOB ? ORDER BY doc DESC LIMIT 50000");
+    $s->execute([$w[0] . '*']);             // i numeri stanno nel testo: PDO li passerebbe come stringhe
     $best = null;
     $min = $n >= 8 ? 3 : 2;                     // al massimo 2 errori, 1 nelle parole corte
     foreach ($s->fetchAll() as $t) {

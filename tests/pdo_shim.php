@@ -11,7 +11,7 @@ class ShimSt implements IteratorAggregate
 q=json.load(sys.stdin); c=sqlite3.connect(q["db"],timeout=10); c.row_factory=sqlite3.Row
 x=c.execute(q["sql"],q["p"]); r=[dict(i) for i in x.fetchall()]; c.commit(); print(json.dumps([r,x.rowcount]))'],
             [['pipe', 'r'], ['pipe', 'w']], $io);
-        fwrite($io[0], json_encode(['db' => DB_PATH, 'sql' => $this->sql, 'p' => $p ?? []]));
+        fwrite($io[0], json_encode(['db' => DB_PATH, 'sql' => $this->sql, 'p' => array_map(fn($x) => $x === null ? null : (is_bool($x) ? (string)(int)$x : (string)$x), $p ?? [])]));
         fclose($io[0]);
         $j = json_decode((string)stream_get_contents($io[1]), true);
         if (proc_close($h) !== 0 || !is_array($j)) throw new RuntimeException('SQL: ' . $this->sql);
