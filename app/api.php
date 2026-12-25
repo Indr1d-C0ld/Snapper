@@ -48,33 +48,6 @@ function api_fail(string $msg, int $code): never
     out(['ok' => false, 'error' => $msg], $code);
 }
 
-function bearer_token(): ?string
-{
-    if (!empty($_SERVER['HTTP_X_SNAPPER_TOKEN'])) {
-        $t = trim((string)$_SERVER['HTTP_X_SNAPPER_TOKEN']);
-        return preg_match('/^[A-Za-z0-9_]{20,200}$/', $t) ? $t : null;
-    }
-    // Sotto mod_php l'header Authorization non arriva sempre in $_SERVER:
-    // getallheaders() è la fonte affidabile, le altre due coprono FPM/CGI.
-    $cands = [
-        (string)($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
-        (string)($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''),
-    ];
-    if (function_exists('getallheaders')) {
-        foreach (getallheaders() as $k => $v) {
-            if (strcasecmp((string)$k, 'Authorization') === 0) {
-                $cands[] = (string)$v;
-            }
-        }
-    }
-    foreach ($cands as $c) {
-        if (preg_match('/^\s*Bearer\s+([A-Za-z0-9_]{20,200})\s*$/', $c, $m)) {
-            return $m[1];
-        }
-    }
-    return null;
-}
-
 function json_body(): array
 {
     $raw = (string)file_get_contents('php://input', false, null, 0, API_MAX_BODY + 1);
@@ -123,7 +96,7 @@ function snapshot_view(array $r): array
         'capture_ms'   => isset($r['capture_ms']) ? (int)$r['capture_ms'] : null,
         'created_at'   => $r['ts'] ?? null,
         'done_at'      => $r['done_at'] ?? null,
-        'permalink'    => '/archives/' . rawurlencode((string)$r['short']) . '/',
+        'permalink'    => prova_base($r) . '/',
     ];
 }
 

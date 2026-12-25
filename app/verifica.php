@@ -74,6 +74,7 @@ layout_head('Snapper — verifica di una prova');
   <div class="panel">
     <h2><?= h($row['title'] ?: host_of($row['url'])) ?></h2>
     <?php if ($bad): ?><p class="flash">Cattura da rivedere: <?= h($row['status_msg'] ?? '') ?></p><?php endif; ?>
+    <?php if (($row['kind'] ?? 'page') === 'vista'): ?><p class="flash"><?= h(PV_VISTA) ?></p><?php endif; ?>
     <?php if (!$same): ?><p class="flash">Attenzione: il manifesto non è più quello registrato alla cattura.</p><?php endif; ?>
     <dl>
       <?php foreach ($lines as [$k, $v]): ?><dt><?= h($k) ?></dt><dd><?= h($v) ?></dd><?php endforeach; ?>

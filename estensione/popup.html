@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><title>Snapper</title><link rel="stylesheet" href="stile.css"></head>
+<body class="popup">
+<header><h1>Snapper</h1><a id="apri" href="#" hidden>Apri l'archivio</a></header>
+<main>
+  <section id="scollegata" hidden>
+    <p>L'estensione non è ancora collegata al tuo Snapper.</p>
+    <button id="opzioni" class="primo">Collega</button>
+  </section>
+  <section id="pronta" hidden>
+    <p id="titolo"></p>
+    <p id="gia" class="nota"></p>
+    <label for="tags">Etichette, separate da virgole</label>
+    <input id="tags" type="text" maxlength="900" autocomplete="off">
+    <button id="server" class="primo">Archivia dal server</button>
+    <p class="nota">Cattura completa, fatta da Snapper: la prova più solida.</p>
+    <button id="vista">Archivia ciò che vedo</button>
+    <p class="nota">La pagina com'è qui, anche dopo un accesso. Ciò che hai scritto nei campi viene tolto; tutto il resto parte, dati personali compresi.</p>
+  </section>
+  <section id="lavoro" hidden role="status" aria-live="polite">
+    <progress id="barra"></progress>
+    <p id="fase"></p>
+  </section>
+  <section id="esito" hidden role="status" aria-live="polite">
+    <p id="detto"></p>
+    <a id="scheda" class="bottone" href="#" hidden>Apri la scheda</a>
+    <button id="ancora">Archivia di nuovo</button>
+  </section>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

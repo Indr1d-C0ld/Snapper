@@ -28,6 +28,10 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
 |---|---|
 | ![Dati, impronte e marche di una cattura](docs/img/verbale.jpg) | ![I file scelti si confrontano nel browser](docs/img/verifica.jpg) |
 
+| Estensione per il browser | WACZ riaperto in ReplayWeb.page |
+|---|---|
+| ![Il riquadro dell'estensione e una prova inviata dal browser](docs/img/estensione.jpg) | ![La pagina archiviata, riaperta in un visore indipendente](docs/img/wacz.jpg) |
+
 *Archivio di prova con pagine scelte per l'occasione; OpenTimestamps qui non è attivo.*
 
 ## Caratteristiche
@@ -64,6 +68,12 @@ sono opzionali (`monolith`, `tesseract`, ImageMagick, `ots`).
   versioni dello stesso indirizzo e il **testo cambiato** fra due di esse.
 - **Etichette e note**: stanno solo nel database, non toccano i file della prova né il
   verbale. Una ri-cattura eredita le etichette, non la nota.
+- **Estensione per il browser**: archivia la pagina aperta dal server o **com'è nel
+  browser**, anche dopo un accesso. Vedi [Estensione](#estensione-per-il-browser).
+- **WACZ**: pagine e siti si esportano nel formato aperto di Webrecorder. Vedi
+  [Esportazione WACZ](#esportazione-wacz).
+- **Wayback Machine**: confronto con la copia di Internet Archive più vicina. Vedi
+  [Confronto](#confronto-con-la-wayback-machine).
 - **Avanzamento dal vivo**: tappa, tempo trascorso e posto in coda, senza ricaricare.
 - **Versioni & diff visivo**: «ri-cattura» crea una nuova versione concatenata;
   Snapper calcola la percentuale di pixel cambiati e produce un `diff.png`.
@@ -150,6 +160,12 @@ tollera le stesse forme, ma non ha filtri.
 | `app/provalib.php` | marca RFC 3161, verbale, sigillo tardivo, controllo (solo include) |
 | `app/prova.php` | sigilla, rigenera il verbale, controlla, cambia il codice di verifica (solo CLI) |
 | `app/verifica.php`, `app/assets/verifica.js` | verifica pubblica di una prova, senza accesso |
+| `app/browser.php` | collega e scollega i browser con l'estensione |
+| `app/ricevi.php` | riceve le richieste dell'estensione: token con ambito `browser`, solo HTTPS |
+| `app/vista.php` | serve i file delle pagine inviate dal browser, solo dopo l'accesso |
+| `app/wacz.php`, `app/waczlib.php` | esportazione WACZ |
+| `app/wayback.php`, `app/waybacklib.php` | confronto con la Wayback Machine |
+| `estensione/` | estensione per Chrome e Firefox (Manifest V3, nessuna dipendenza) |
 | `app/drain.php` | avvio dei lavori in coda entro `MAX_CONCURRENCY` (`flock`) |
 | `app/migrate.php` | migrazione idempotente dello schema |
 | `app/reindex-fts.php` | ricostruisce l'indice full-text dai `text.txt` su disco |
@@ -188,8 +204,9 @@ tollera le stesse forme, ma non ha filtri.
   `size_bytes`, `final_url`, `http_status`, `content_type`, `sha256`,
   `capture_ms`, `pinned`, `note`, `tags`, `parent_short` (catena di versioni),
   `ots_status`, `diff_pct`, `done_at` (conclusione della cattura: cursore
-  degli eventi), `source` (`web`, `watch`, `api:<nome token>`), `kind`
-  (`page`, `wiki`, `site`), `started_at` (avvio effettivo), `quality` (`ok`, `http`,
+  degli eventi), `source` (`web`, `watch`, `api:<nome token>`,
+  `browser:<nome>`), `kind`
+  (`page`, `wiki`, `site`, `vista`), `started_at` (avvio effettivo), `quality` (`ok`, `http`,
   `bloccata`, `errore`, `vuota`, `parziale`), `manifest_sha` (impronta del manifesto),
   `rfc3161_at` (ora della marca), `verify_code` (codice della verifica pubblica),
   `sealed_at` e `sealed_ots` (sigillo tardivo), `tappa` (a che punto è la cattura).
@@ -199,6 +216,8 @@ tollera le stesse forme, ma non ha filtri.
   `last_short`, `enabled`.
 - `api_tokens` — token dell'API: solo l'impronta SHA-256, `scopes`,
   `last_used`, `uses`, `revoked`.
+- `wayback` — per ogni prova l'ultimo confronto con Internet Archive: copie trovate, esito,
+  testo della copia.
 - `wiki_pages` — voci di Wikipedia con revisioni archiviate (`lang`, `pageid`, `title`,
   `wikiwho`: consenso all'attribuzione per quella voce).
 - `wiki_revisions` — revisioni archiviate: `revid`, data, autore, commento,
@@ -213,7 +232,8 @@ tollera le stesse forme, ma non ha filtri.
   riepilogo dei cambiamenti rispetto alla versione precedente (JSON).
 
 Gli artefatti di ogni cattura stanno in `<DATA_DIR>/<short>/` e sono esposti
-pubblicamente come `/archives/<short>/` tramite un symlink.
+pubblicamente come `/archives/<short>/` tramite un symlink. Fanno eccezione le pagine
+inviate dal browser (`vista`): niente symlink, si aprono da `vista.php` dopo l'accesso.
 
 ## Installazione
 
@@ -525,6 +545,69 @@ sudo -u www-data php /var/www/html/snapper/prova.php codice <codice>      # revo
 ```
 
 `controlla` esce con 1 se trova un file mancante o modificato, o una marca non valida.
+
+## Estensione per il browser
+
+La cartella `estensione/` funziona in Chrome, Chromium, Edge e Brave (dalla versione 121)
+e in Firefox (dalla 128).
+
+1. **Installarla.** Chrome e derivati: `chrome://extensions`, «Modalità sviluppatore»,
+   «Carica estensione non pacchettizzata», e si indica la cartella. Firefox:
+   `about:debugging#/runtime/this-firefox`, «Carica componente aggiuntivo temporaneo», e si
+   indica `manifest.json`. Firefox la toglie alla chiusura: per tenerla va firmata da
+   Mozilla (`web-ext sign`, anche senza pubblicarla).
+2. **Collegarla.** In Snapper, pagina «Estensione»: si dà un nome al browser e si crea il
+   codice, da incollare nelle opzioni. Il browser chiede il permesso per quel solo sito.
+
+| | Dal server | Ciò che vedo |
+|---|---|---|
+| Chi apre la pagina | Snapper | il tuo browser, con i tuoi accessi |
+| File | immagine, PDF, testo, DOM, WARC, copia statica | immagine, PDF, testo, pagina in un solo file |
+| Che cosa prova | che cosa il sito ha inviato al server | che cosa ha inviato il tuo browser, e quando |
+| Accesso ai file | come le altre prove | solo dopo l'accesso a Snapper |
+
+«Ciò che vedo» serve per le pagine dietro un accesso o che bloccano i robot. Vale meno come
+prova, perché chi archivia controlla il proprio browser: verbale e verifica lo dichiarano.
+
+- Dalla copia si tolgono script, riquadri di altri siti e ciò che è scritto nei campi dei
+  moduli, che non compare nemmeno nell'immagine. **Tutto il resto della pagina parte**, dati
+  personali compresi.
+- Immagini e stili di altri siti entrano nella copia solo con un permesso facoltativo, nelle
+  opzioni. Senza, restano nell'immagine, e la prova segnala quanti ne mancano.
+- L'immagine arriva a 15.000 pixel di altezza. Durante lo scatto la scheda deve restare in vista.
+- Il codice di un browser permette solo di aggiungere prove e di sapere se un indirizzo è già
+  archiviato. L'API non lo accetta. Si revoca dalla stessa pagina.
+- All'apertura del riquadro Snapper riceve l'indirizzo della pagina, per dire se è già in
+  archivio. Nient'altro parte senza un clic.
+
+## Esportazione WACZ
+
+Il pulsante «WACZ» nella scheda di una prova con WARC scarica un solo file (WACZ 1.1.1), da
+aprire in [ReplayWeb.page](https://replayweb.page) o con altri strumenti compatibili. Dalla
+riga di comando:
+
+```bash
+sudo -u www-data php /var/www/html/snapper/prova.php wacz <codice> /percorso/prova.wacz
+```
+
+Il WARC è identico a quello archiviato, byte per byte. La cartella `snapper/` contiene
+manifesto, marche temporali e verbale. Il limite è 4 GB.
+
+ReplayWeb.page può mostrare «1 invalid» accanto alle impronte. Riguarda l'elenco delle pagine:
+nel suo codice quel controllo è spento di norma, e un'impronta non calcolata conta come non
+valida. Le impronte del pacchetto si controllano con `sha256sum` contro `datapackage.json`.
+
+## Confronto con la Wayback Machine
+
+Nella scheda di una pagina, «Cerca una copia» chiede a Internet Archive le copie più vicine
+alla data della prova e confronta la più vicina con l'HTML conservato nel WARC: identico,
+oppure quante parole in comune e quali differenze. È un riscontro indipendente da questo
+server. Una differenza non è un'anomalia: le pagine cambiano da sole.
+
+- Parte solo su richiesta. Internet Archive riceve l'indirizzo della pagina e l'IP del server.
+- «Chiedi una copia nuova» apre il loro modulo: la pagina diventa pubblica nel loro archivio.
+- Non c'è per le pagine inviate dal browser, che possono essere private.
+- Servono le estensioni PHP `curl` e `dom` (`php-curl`, `php-xml`).
 
 ## Strumenti opzionali
 

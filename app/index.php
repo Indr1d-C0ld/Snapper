@@ -88,7 +88,7 @@ layout_masthead('sheet');
         <p>Accenti, maiuscole, singolare e plurale non contano: <code>citta</code> trova «città», <code>guerra</code> trova «guerre».</p>
         <p><code>"frase esatta"</code> · <code>archivi*</code> parole che iniziano così · <code>-parola</code> da escludere ·
           <code>OR</code> e parentesi per le alternative.</p>
-        <p>Filtri: <code>etichetta:clima</code> · <code>sito:comune.roma.it</code> · <code>tipo:pagina|sito|wiki|pdf</code> ·
+        <p>Filtri: <code>etichetta:clima</code> · <code>sito:comune.roma.it</code> · <code>tipo:pagina|vista|sito|wiki|pdf</code> ·
           <code>stato:rivedere|selezionata|errore|attesa</code> · <code>dal:2026-04</code> · <code>al:2026-05-31</code> ·
           <code>titolo:bilancio</code> · <code>nota:avvocato</code>.</p>
       </details>
@@ -97,7 +97,7 @@ layout_masthead('sheet');
 </div>
 
 <nav class="chips filtri" aria-label="Filtri rapidi">
-  <?php foreach (['' => 'Tutte', 'stato:selezionata' => 'Selezionate', 'stato:rivedere' => 'Da rivedere', 'tipo:pagina' => 'Pagine', 'tipo:sito' => 'Siti', 'tipo:wiki' => 'Wikipedia'] as $f => $l): ?>
+  <?php foreach (['' => 'Tutte', 'stato:selezionata' => 'Selezionate', 'stato:rivedere' => 'Da rivedere', 'tipo:pagina' => 'Pagine', 'tipo:vista' => 'Dal browser', 'tipo:sito' => 'Siti', 'tipo:wiki' => 'Wikipedia'] as $f => $l): ?>
   <a class="chip<?= $q === $f ? ' on' : '' ?>" href="<?= h($mkurl(['q' => $f, 'page' => 1])) ?>"><?= $l ?></a>
   <?php endforeach; ?>
   <?php foreach ($tutte as $t => $n): $f = 'etichetta:' . (str_contains((string)$t, ' ') ? "\"$t\"" : $t); ?>
@@ -128,7 +128,7 @@ layout_masthead('sheet');
   <section class="sheet" id="grid">
   <?php $n = $startNo; foreach ($rows as $r):
       $short = (string)$r['short'];
-      $base  = '/archives/' . rawurlencode($short);
+      $base  = prova_base($r);
       $st    = (string)($r['status'] ?? '');
       $dom   = host_of($r['url']);
       $pinned = !empty($r['pinned']);
@@ -207,11 +207,13 @@ layout_masthead('sheet');
         <?php if (is_file(DATA_DIR . "/$short/verbale.pdf")): ?><a href="<?= $base ?>/verbale.pdf" target="_blank" rel="noopener">Verbale</a><?php endif; ?>
         <?php if (!empty($r['verify_code'])): ?><a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">Verifica</a><?php endif; ?>
         <span class="spring"></span>
+        <?php if (($r['kind'] ?? 'page') !== 'vista'): ?>
         <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
           <input type="hidden" name="short" value="<?= h($short) ?>">
           <button type="submit" title="Nuova versione">Ri-cattura</button>
         </form>
+        <?php endif; ?>
         <?php endif; ?>
         <form action="delete.php" method="post" onsubmit="return confirm('Eliminare definitivamente <?= h($short) ?>?')">
           <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
@@ -234,7 +236,7 @@ layout_masthead('sheet');
     <tbody>
     <?php $n = $startNo; foreach ($rows as $r):
         $short = (string)$r['short'];
-        $base  = '/archives/' . rawurlencode($short);
+        $base  = prova_base($r);
         $st    = (string)($r['status'] ?? '');
         $isWiki = in_array($r['kind'] ?? 'page', ['wiki', 'wikiexport'], true);
         $isSite = ($r['kind'] ?? 'page') === 'site';
@@ -282,7 +284,7 @@ layout_masthead('sheet');
           <a href="verifica.php?c=<?= h($r['verify_code']) ?>" target="_blank" rel="noopener">verifica</a><?php endif; ?>
         </td>
         <td class="nowrap">
-          <?php if (!$isWiki): ?>
+          <?php if (!$isWiki && ($r['kind'] ?? 'page') !== 'vista'): ?>
           <form action="resnap.php" method="post" style="display:inline"
                 onsubmit="return confirm('Ri-catturare ora?')">
             <input type="hidden" name="csrf" value="<?= h($csrf) ?>">

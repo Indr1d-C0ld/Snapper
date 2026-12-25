@@ -200,6 +200,10 @@ foreach (cerca_schema($pdo) as $t) {
     echo "+ indice $t\n";
 }
 
+/* Confronto con la Wayback Machine: ultimo esito per ogni prova. */
+require_once __DIR__ . '/waybacklib.php';
+wb_schema($pdo);
+
 /* Fase 5: sorveglianza di voci e siti, impronta del testo delle pagine. */
 $addCol = function (string $table, string $col, string $type) use ($pdo): void {
     $have = [];

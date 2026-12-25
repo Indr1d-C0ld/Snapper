@@ -238,7 +238,7 @@ function cerca_filtro(string $c, string $v): array
             $h = preg_replace('~^(https?://)?(www\.)?~i', '', strtolower($v));
             return ["instr(lower(s.url), ?) > 0 OR instr(lower(COALESCE(s.final_url,'')), ?) > 0", [$h, $h]];
         case 'tipo':
-            return [$scelta(['pagina' => "COALESCE(s.kind,'page')='page'", 'sito' => "s.kind='site'",
+            return [$scelta(['pagina' => "COALESCE(s.kind,'page')='page'", 'vista' => "s.kind='vista'", 'sito' => "s.kind='site'",
                 'wiki' => "s.kind IN ('wiki','wikiexport')", 'pdf' => "s.content_type LIKE 'application/pdf%'"]), []];
         case 'stato':
             return [$scelta(['pronta' => "s.status='ready'", 'attesa' => "s.status IN ('pending','running')", 'errore' => "s.status='error'",

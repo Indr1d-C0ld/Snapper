@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Snapper: collegamento</title><link rel="stylesheet" href="stile.css"></head>
+<body class="opzioni">
+<header><h1>Snapper</h1></header>
+<main>
+  <h2>Collega l'estensione</h2>
+  <ol>
+    <li>Apri il tuo Snapper e vai alla pagina «Estensione».</li>
+    <li>Dai un nome a questo browser e crea il codice.</li>
+    <li>Incollalo qui. Il browser chiederà il permesso di contattare solo quel sito.</li>
+  </ol>
+  <form id="modulo">
+    <label for="codice">Codice di collegamento</label>
+    <input id="codice" type="password" autocomplete="off" spellcheck="false" required placeholder="https://…/snapper#snp_…">
+    <button class="primo">Collega</button>
+    <button type="button" id="scollega" hidden>Dimentica il collegamento</button>
+  </form>
+  <p id="detto" role="status" aria-live="polite"></p>
+  <h2>Immagini di altri siti</h2>
+  <p>Molte pagine tengono immagini e stili su un altro indirizzo, e il browser non lascia leggerli. Con questo permesso «Ciò che vedo» li include nella copia; senza, restano solo nell'immagine della pagina.</p>
+  <button type="button" id="altri">Consenti</button>
+  <h2>Che cosa parte da qui</h2>
+  <p>Nulla finché non premi un pulsante, salvo una cosa: quando apri il riquadro, Snapper riceve l'indirizzo della pagina per dirti se è già in archivio. Tutto va soltanto al tuo Snapper.</p>
+</main>
+<script src="opzioni.js"></script>
+</body>
+</html>

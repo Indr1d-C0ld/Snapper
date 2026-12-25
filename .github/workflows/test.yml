@@ -10,11 +10,12 @@ jobs:
       # serve ai user namespace della sandbox di Chromium; la macchina è usa e getta
       options: --privileged
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils openssl qrencode fonts-liberation shellcheck procps
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium php-cli php-sqlite3 php-mbstring php-xml php-curl php-zip python3 curl wget w3m zip poppler-utils openssl qrencode fonts-liberation shellcheck procps nodejs
       - uses: actions/checkout@v5
       - name: Sintassi
         run: |
           for f in app/*.php tests/*.php; do php -l "$f"; done
+          for f in estensione/*.js; do node --check "$f"; done
           python3 -m compileall -q app bot tests
           shellcheck -S warning app/worker.sh app/cron-snapper.sh deploy/*.sh tests/*.sh
       - name: Test
@@ -31,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        prima: ['4665eeb', 'ca92ac0', '5ff2a45']      # senza e con il browser isolato, con il verbale
+        prima: ['4665eeb', 'ca92ac0', '5ff2a45', 'be6d363']      # senza e con il browser isolato, con il verbale, con le schede
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

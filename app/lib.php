@@ -174,15 +174,16 @@ function with_queue_lock(callable $fn, callable $fallback)
  * MAX_CONCURRENCY; altrimenti resta in coda (lo raccoglie drain.php/cron).
  * @return array{0:string,1:bool}  [short, avviato_subito]
  */
-function enqueue_capture(string $url, ?string $title, ?string $parentShort = null, string $source = 'web', ?string $tags = null): array
+function enqueue_capture(string $url, ?string $title, ?string $parentShort = null, string $source = 'web', ?string $tags = null, ?string $vista = null): array
 {
     $pdo   = db();
-    $short = safe_short(7);
+    // $vista: codice di una pagina gia' ricevuta dal browser (ricevi.php)
+    $short = $vista ?? safe_short(7);
     $title = ($title !== null && trim($title) !== '') ? trim($title) : null;
     $source = mb_substr($source, 0, 64);
 
-    $pdo->prepare('INSERT INTO snapshots(short, url, title, status, parent_short, source, tags) VALUES(?,?,?,?,?,?,?)')
-        ->execute([$short, $url, $title, 'pending', $parentShort, $source, $tags ?? chain_tags($parentShort)]);
+    $pdo->prepare('INSERT INTO snapshots(short, url, title, status, parent_short, source, tags, kind) VALUES(?,?,?,?,?,?,?,?)')
+        ->execute([$short, $url, $title, 'pending', $parentShort, $source, $tags ?? chain_tags($parentShort), $vista !== null ? 'vista' : 'page']);
 
     // Conteggio e avvio devono essere atomici fra i vari punti d'ingresso,
     // altrimenti due richieste simultanee leggono lo stesso conteggio e
@@ -296,6 +297,47 @@ function _base32_decode(string $b32): string
     return $out;
 }
 
+/* ---- Token (API ed estensione) ---------------------------------------- */
+
+function bearer_token(): ?string
+{
+    if (!empty($_SERVER['HTTP_X_SNAPPER_TOKEN'])) {
+        $t = trim((string)$_SERVER['HTTP_X_SNAPPER_TOKEN']);
+        return preg_match('/^[A-Za-z0-9_]{20,200}$/', $t) ? $t : null;
+    }
+    // Sotto mod_php l'header Authorization non arriva sempre in $_SERVER:
+    // getallheaders() è la fonte affidabile, le altre due coprono FPM/CGI.
+    $cands = [
+        (string)($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
+        (string)($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''),
+    ];
+    if (function_exists('getallheaders')) {
+        foreach (getallheaders() as $k => $v) {
+            if (strcasecmp((string)$k, 'Authorization') === 0) {
+                $cands[] = (string)$v;
+            }
+        }
+    }
+    foreach ($cands as $c) {
+        if (preg_match('/^\s*Bearer\s+([A-Za-z0-9_]{20,200})\s*$/', $c, $m)) {
+            return $m[1];
+        }
+    }
+    return null;
+}
+
+/* ---- Prove inviate dal browser ("viste") ------------------------------- */
+
+/**
+ * Radice degli indirizzi dei file di una prova. Le pagine pubbliche stanno in
+ * /archives/; una pagina inviata dal browser di chi archivia puo' contenere dati
+ * personali (e' cio' che vede dopo l'accesso a un sito) e si apre solo da Snapper.
+ */
+function prova_base(array $r): string
+{
+    return (($r['kind'] ?? 'page') === 'vista' ? '/snapper/vista.php/' : '/archives/') . rawurlencode((string)$r['short']);
+}
+
 /* ---- Presentazione ------------------------------------------------- */
 
 function h(?string $s): string
@@ -384,6 +426,7 @@ function layout_masthead(string $active = ''): void
          . $tab('watch', '/snapper/watches.php', 'Watch')
          . $tab('sites', '/snapper/sites.php', 'Siti')
          . $tab('wiki', '/snapper/wiki.php', 'Wikipedia')
+         . $tab('browser', '/snapper/browser.php', 'Estensione')
          . '<a class="tab" href="/snapper/logout.php">Esci</a>';
     echo <<<HTML
 <header class="masthead">

@@ -337,6 +337,10 @@ function pv_quando(?string $utc): string
     return $d->format('d/m/Y H:i:s') . ' (' . $d->format('T') . ') · ' . gmdate('Y-m-d H:i:s', $t) . ' UTC';
 }
 
+/** Limite di una pagina inviata dal browser: va detto ovunque si mostri la prova. */
+const PV_VISTA = 'Questa pagina non è stata scaricata dal server: l\'ha inviata il browser di chi archivia, com\'era in quel momento sul suo schermo. '
+    . 'Impronte e marche dimostrano che non è cambiata dopo l\'arrivo, non che il sito l\'abbia inviata così.';
+
 /** Stato delle marche di un manifesto, in italiano: [etichetta, testo]. */
 function pv_marche(string $dir, string $name, string $otsStatus): array
 {
@@ -363,7 +367,9 @@ function pv_verbale(string $dir, array $row): bool
         }
         return "<table>$o</table>";
     };
-    $kind = ['page' => 'pagina web', 'wiki' => 'revisioni di una voce di Wikipedia', 'wikiexport' => 'dossier di una voce di Wikipedia', 'site' => 'sito intero'];
+    $kind = ['page' => 'pagina web', 'wiki' => 'revisioni di una voce di Wikipedia', 'wikiexport' => 'dossier di una voce di Wikipedia', 'site' => 'sito intero',
+        'vista' => 'pagina inviata dal browser di chi archivia'];
+    $vista = ($row['kind'] ?? 'page') === 'vista';
     $quality = ['ok' => 'regolare', 'http' => 'pagina di errore del sito, conservata come tale', 'bloccata' => 'DA RIVEDERE: il sito ha bloccato la cattura',
         'errore' => 'DA RIVEDERE: la pagina mostra un errore', 'vuota' => 'DA RIVEDERE: pagina vuota', 'parziale' => 'DA RIVEDERE: cattura parziale'];
     $id = $tab([
@@ -378,13 +384,16 @@ function pv_verbale(string $dir, array $row): bool
     $tls = (array)($cap['tls'] ?? []);
     $tech = $cap ? '<h2>Come è stata acquisita</h2>' . $tab([
         ['Browser', $cap['browser'] ?? ''], ['Si è presentato come', $cap['user_agent'] ?? ''],
+        ['Inviata da', $vista ? 'estensione di Snapper ' . ($cap['estensione'] ?? '') . ', collegamento «' . ($cap['collegamento'] ?? '') . '»' : ''],
+        ['Ricevuta', $vista ? pv_quando($cap['ricevuta'] ?? null) : ''],
+        ['Risorse incluse', $vista ? (int)($cap['risorse_incluse'] ?? 0) . ', mancanti ' . (int)($cap['risorse_mancanti'] ?? 0) : ''],
         ['Redirect', implode(' → ', array_map(fn($x) => is_array($x) ? implode(' ', array_filter($x, 'is_scalar')) : (string)$x, (array)($cap['redirect'] ?? [])))],
         ['Certificato del sito', $tls ? ($tls['subjectName'] ?? '') . ', emesso da ' . ($tls['issuer'] ?? '') . ', ' . ($tls['protocol'] ?? '') : ''],
-        ['Banner dei cookie', trim((!empty($cap['banner']['rifiutato']) ? 'rifiutato con «' . implode('», «', $cap['banner']['rifiutato']) . '»; ' : '')
-            . (!empty($cap['banner']['nascosto']) ? 'nascosto nell\'immagine: ' . implode(', ', $cap['banner']['nascosto']) : ''), '; ') ?: 'nessun intervento'],
+        ['Banner dei cookie', $vista ? '' : (trim((!empty($cap['banner']['rifiutato']) ? 'rifiutato con «' . implode('», «', $cap['banner']['rifiutato']) . '»; ' : '')
+            . (!empty($cap['banner']['nascosto']) ? 'nascosto nell\'immagine: ' . implode(', ', $cap['banner']['nascosto']) : ''), '; ') ?: 'nessun intervento')],
         ['Risposte nel WARC', (string)($cap['risposte_nel_warc'] ?? '')],
         ['Altezza', ($cap['altezza_catturata'] ?? '?') . ' px su ' . ($cap['altezza_documento'] ?? '?')],
-    ]) : '';
+    ]) . ($vista ? '<p class="nota">' . h(PV_VISTA) . '</p>' : '') : '';
     $int = '<h2>Integrità e marche temporali</h2>';
     if ($man) {
         $int .= $tab(array_merge([['Manifesto', 'SHA256SUMS · ' . count($man) . ' file'], ['SHA-256 del manifesto', hash_file('sha256', "$dir/SHA256SUMS")]],

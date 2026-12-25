@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Snapper",
+  "version": "1.0.0",
+  "description": "Archivia la pagina aperta nel tuo Snapper: dal server, oppure com'è nel tuo browser.",
+  "icons": { "16": "icone/16.png", "32": "icone/32.png", "48": "icone/48.png", "128": "icone/128.png" },
+  "action": { "default_popup": "popup.html", "default_icon": { "16": "icone/16.png", "32": "icone/32.png" }, "default_title": "Archivia con Snapper" },
+  "background": { "service_worker": "sfondo.js", "scripts": ["sfondo.js"] },
+  "options_ui": { "page": "opzioni.html", "open_in_tab": true },
+  "permissions": ["activeTab", "contextMenus", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "snapper@indr1d-c0ld.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
+    }
+  }
+}

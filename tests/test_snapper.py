@@ -15,13 +15,17 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -50,6 +54,7 @@ def mini_pdf():
 class Sito(http.server.BaseHTTPRequestHandler):
     segreto = ""
     accettati = 0
+    copie = []
 
     def do_GET(self):
         p, code, ct = self.path.split("?")[0], 200, "text/html; charset=utf-8"
@@ -83,6 +88,29 @@ class Sito(http.server.BaseHTTPRequestHandler):
             b = "Application error: a client-side exception has occurred (see the browser console for more information)."
         elif p == "/dialogo":
             b = f"<title>D</title>{LUNGO}<script>alert(1);confirm(2)</script>"
+        elif p == "/riservata":
+            b = f"""<!doctype html><html lang=it><head><title>Area riservata</title><style>body{{margin:0;background:url(/punto.svg)}}
+                header{{position:fixed;top:0;height:40px;width:100%;background:#00f}}</style><link rel=stylesheet href=/stile.css></head>
+                <body onload="1"><header>BARRA</header><h1 style="margin-top:60px">Ciao Ada</h1>{LUNGO}<img src=/punto.svg alt=p>
+                <img src=/manca.png><form action=/x><input name=u value=predefinito><input type=password id=pw><textarea id=ta>bozza-html</textarea></form>
+                <div id=js></div><x-carta></x-carta><iframe src=/aaa.html></iframe><div style="height:2600px"></div><p style="background:#f00;height:40px">FONDO</p>
+                <script>js.textContent='RESO-DAL-JAVASCRIPT';pw.value='SEGRETISSIMA';ta.value='SCRITTO-ORA';
+                document.querySelector('x-carta').attachShadow({{mode:'open'}}).innerHTML='<style>p{{color:green}}</style><p>NELL-OMBRA</p>'</script></body></html>"""
+        elif p == "/stile.css":
+            b, ct = "h1{color:rgb(1,2,3);background:url('punto.svg')}", "text/css"
+        elif p == "/cdx/search/cdx":            # Wayback Machine di prova, stesso formato di quella vera
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            tutte = Sito.copie if "/articolo" in q["url"][0] else []
+            t = [x for x in tutte if x[0] <= q["to"][0]][int(q["limit"][0]):] if "to" in q else [x for x in tutte if x[0] >= q["from"][0]][:int(q["limit"][0])]
+            b, ct = json.dumps([["timestamp", "original", "mimetype", "statuscode", "digest"], *t] if t else []), "application/json"
+            if "/troppe" in q["url"][0]:
+                code = 429
+        elif re.match(r"/web/\d{14}id_/", p):
+            self.path = "/" + p.split("id_/", 1)[1].split("/", 3)[3]
+            if "20200101" in p:
+                b = f"<title>Vecchia</title><h1>ARTICOLO</h1>{LUNGO}<p>Una frase poi sparita</p>"
+            else:
+                return self.do_GET()
         elif p == "/vuota":
             b = "<title>v</title>"
         elif p == "/doc.pdf":
@@ -328,6 +356,8 @@ class Worker(Base):
         else:
             for n, t in re.findall(r"^    '(\w+)'\s*=>\s*[\"'](.+?)[\"'],$", (APP / "migrate.php").read_text(), re.M):
                 c.execute(f"ALTER TABLE snapshots ADD COLUMN {n} {t}")
+            for t in re.findall(r"CREATE TABLE IF NOT EXISTS api_tokens.*?\n\)", (APP / "migrate.php").read_text(), re.S):
+                c.execute(t)
             i, j = cfg.index("function db(): PDO"), cfg.index("/* ---- Sessione blindata")
             shim = (REPO / "tests/pdo_shim.php").read_text().replace("<?php", "", 1)
             cfg = cfg[:i] + shim + "function db() { static $d; return $d ??= new ShimDb(); }\n" + cfg[j:]
@@ -338,9 +368,11 @@ class Worker(Base):
 const TSA_URLS = ['{cls.url}/tsa-falsa', '{cls.url}/tsa'];
 const TSA_CAFILE = '{cls.tmp}/tsa/ca.pem';
 const PUBLIC_URL = 'https://snapper.example';
+const WAYBACK_URL = '{cls.url}';
+const CRAWL_TEST_ALLOW = ['{cls.host}'];
 """
         (cls.app / "config.php").write_text(cfg)
-        subprocess.run(["php", "-r", 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; cerca_schema(db());', cls.app], check=True)
+        subprocess.run(["php", "-r", 'require $argv[1]."/config.php"; require $argv[1]."/cercalib.php"; cerca_schema(db()); require $argv[1]."/waybacklib.php"; wb_schema(db());', cls.app], check=True)
         # ots finto: conta le marche, senza contattare i calendari
         cls.bin = cls.tmp / "bin"
         cls.bin.mkdir()
@@ -518,7 +550,7 @@ extendedKeyUsage = critical,timeStamping
         self.assertIn("pagina1.warc.gz", (d / "warc/pagina1.cdxj").read_text())
         self.assertIn(self.host, (d / "connessioni.txt").read_text())
         c = sqlite3.connect(self.db)
-        self.assertEqual(c.execute("SELECT count(*) FROM snapshots_fts WHERE snapshots_fts MATCH 'JAVASCRIPT'").fetchone()[0], 1)
+        self.assertEqual(c.execute("SELECT count(*) FROM snapshots_fts WHERE snapshots_fts MATCH 'JAVASCRIPT' AND short='pagina1'").fetchone()[0], 1)
         c.close()
 
     def test_pdf(self):
@@ -649,6 +681,325 @@ extendedKeyUsage = critical,timeStamping
                       [("codalun", "-90 minutes", "-2 minutes"), ("morto01", "-90 minutes", "-40 minutes")])
         self.assertEqual([x[0] for x in c.execute(q)], ["morto01"])
         c.close()
+
+    def test_wacz(self):
+        """Il file si apre come ZIP e tutto cio' che dichiara (impronte, indice, pagine) corrisponde."""
+        d, r = self.lavora("wacz001", "/vai")
+        f = self.tmp / "prova.wacz"
+        self.assertIn("esportata", self.php(self.app / "prova.php", "wacz", "wacz001", f).stdout)
+        self.assertEqual(self.php(self.app / "prova.php", "wacz", "wacz001", f).returncode, 1)      # non sovrascrive
+        with zipfile.ZipFile(f) as z:
+            self.assertIsNone(z.testzip())
+            self.assertTrue(all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist()))
+            pkg = json.loads(z.read("datapackage.json"))
+            dig = json.loads(z.read("datapackage-digest.json"))
+            self.assertEqual(dig["hash"], "sha256:" + hashlib.sha256(z.read("datapackage.json")).hexdigest())
+            self.assertEqual({x["path"] for x in pkg["resources"]} | {"datapackage.json", "datapackage-digest.json"}, set(z.namelist()))
+            for x in pkg["resources"]:
+                b = z.read(x["path"])
+                self.assertEqual((x["bytes"], x["hash"]), (len(b), "sha256:" + hashlib.sha256(b).hexdigest()), x["path"])
+            warc = z.read("archive/wacz001.warc.gz")
+            self.assertEqual(warc, (d / "warc/wacz001.warc.gz").read_bytes())
+            self.assertIn(hashlib.sha256(warc).hexdigest(), z.read("snapper/SHA256SUMS").decode())
+            righe = z.read("indexes/index.cdxj").decode().splitlines()
+            self.assertEqual(righe, sorted(righe))
+            for x in righe:
+                j = json.loads(x.split(" ", 2)[2])
+                rec = gzip.decompress(warc[int(j["offset"]):int(j["offset"]) + int(j["length"])])
+                self.assertIn(f"WARC-Target-URI: {j['url']}\r\n".encode(), rec)
+            testa, *pag = map(json.loads, z.read("pages/pages.jsonl").decode().splitlines())
+            self.assertEqual((testa["format"], len(pag)), ("json-pages-1.0", 1))
+            self.assertEqual((pag[0]["url"], pag[0]["title"]), (self.url + "/articolo", "Titolo & prova"))
+            self.assertIn("RESO-DAL-JAVASCRIPT", pag[0]["text"])
+            self.assertRegex(pag[0]["ts"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertEqual(pkg["mainPageUrl"], pag[0]["url"])
+        n = self.php("-r", 'require $argv[1]."/config.php"; require $argv[1]."/provalib.php"; require $argv[1]."/waczlib.php"; echo wacz_peso(wacz_parti(pv_row("wacz001")));', self.app)
+        self.assertEqual(n.stdout, str(f.stat().st_size))          # e' il Content-Length del download
+        self.assertIn('href="wacz.php?s=wacz001"', self.pagina("scheda.php", {"s": "wacz001"}))
+        self.assertIn("non ha un WARC", self.pagina("wacz.php", {"s": "nulla01"}))
+
+    @unittest.skipUnless({"curl", "dom", "mbstring"} <= set(subprocess.run(["php", "-m"], capture_output=True, text=True).stdout.split()), "servono php-curl, php-xml e php-mbstring")
+    def test_wayback(self):
+        d, r = self.lavora("wayba01", "/articolo")
+        u = self.url + "/articolo"
+        ora = time.strftime("%Y%m%d%H%M%S", time.gmtime(time.time() - 7200))
+        Sito.copie = [["20200101000000", u, "text/html", "200", "A"], [ora, u, "text/html", "200", "B"], ["riga", "rotta", "<b>", "200", "C"]]
+        self.assertIn("Cerca una copia", self.pagina("scheda.php", {"s": "wayba01"}))
+        self.pagina("wayback.php", post={"short": "wayba01"})
+        p = self.pagina("scheda.php", {"s": "wayba01"})
+        self.assertIn("identico, byte per byte", p)
+        self.assertIn("2 ore prima", p)
+        self.pagina("wayback.php", post={"short": "wayba01", "ts": "20200101000000"})
+        p = self.pagina("scheda.php", {"s": "wayba01"})
+        self.assertRegex(p, r"9\d% di parole in comune")
+        self.assertIn("<del>", p)
+        self.assertIn("poi sparita", p)
+        self.assertNotIn("riga", json.dumps([x[0] for x in Sito.copie[:2]]))
+        # nessuna copia, e servizio che rifiuta
+        c = sqlite3.connect(self.db)
+        for s, path in (("wayba02", "/mai-vista"), ("wayba03", "/troppe")):
+            c.execute("INSERT INTO snapshots(short,url,status,kind) VALUES(?,?,'ready','page')", (s, self.url + path))
+        c.execute("INSERT INTO snapshots(short,url,status,kind) VALUES('wayba04',?,'ready','vista')", (u,))
+        c.commit()
+        c.close()
+        self.pagina("wayback.php", post={"short": "wayba02"})
+        self.assertIn("non ha copie riuscite", self.pagina("scheda.php", {"s": "wayba02"}))
+        self.pagina("wayback.php", post={"short": "wayba03"})
+        self.assertIn("Troppe richieste", self.pagina("scheda.php", {"s": "wayba03"}))
+        self.assertNotIn('id="wayback"', self.pagina("scheda.php", {"s": "wayba04"}))      # una pagina privata non si segnala a nessuno
+
+    def servi(self):
+        """L'interfaccia vera via HTTP, con il worker che parte da solo."""
+        www = self.tmp / "www"
+        if not www.exists():
+            www.mkdir()
+            (www / "snapper").symlink_to(self.app)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            porta = s.getsockname()[1]
+        env = {**os.environ, "PHP_CLI_SERVER_WORKERS": "4", "SNAPPER_DATA": str(self.data), "SNAPPER_ARCH": str(self.arch), "SNAPPER_APP": str(self.app),
+               "SNAPPER_TEST": "1", "SNAPPER_TEST_ALLOW": json.dumps([self.host]), "SNAPPER_BROWSER": "/inesistente"}
+        p = subprocess.Popen(["php", "-S", f"127.0.0.1:{porta}", "-t", www], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        def ferma():
+            os.killpg(p.pid, 15)
+            p.wait(10)
+        self.addCleanup(ferma)
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", porta)) == 0:
+                    return f"http://127.0.0.1:{porta}/snapper"
+            time.sleep(.05)
+        self.fail("server PHP non partito")
+
+    def token(self, nome, ambiti="browser"):
+        t = "snp_" + hashlib.sha256(nome.encode()).hexdigest()
+        c = sqlite3.connect(self.db)
+        c.execute("INSERT INTO api_tokens(name,token_hash,scopes) VALUES(?,?,?)", (nome, hashlib.sha256(t.encode()).hexdigest(), ambiti))
+        c.commit()
+        c.close()
+        return t
+
+    def invia(self, base, tok, azione, corpo=None, q=""):
+        dati = corpo if isinstance(corpo, bytes) else json.dumps(corpo or {}).encode()
+        r = urllib.request.Request(f"{base}/ricevi.php?a={azione}{q}", dati, {"Authorization": f"Bearer {tok}", "Content-Type": "application/octet-stream"})
+        try:
+            with urllib.request.urlopen(r, timeout=60) as x:
+                return x.status, json.load(x)
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e)
+
+    def aspetta(self, short):
+        for _ in range(240):
+            r = self.riga(short)
+            # "ready" arriva prima del verbale: la fine vera e' scritta nel registro
+            if r["status"] == "error" or f"DONE  {short} " in (self.data / "worker.log").read_text():
+                return self.riga(short)
+            time.sleep(.5)
+        self.fail("cattura non conclusa: " + (self.data / "worker.log").read_text()[-1500:])
+
+    def spedisci(self, base, tok, url, pagina, testo=b"", img=b"", **x):
+        code, j = self.invia(base, tok, "inizia", {"url": url, "title": "Titolo", **x})
+        if code != 201:
+            return code, j
+        i, imp = j["id"], {}
+        for f, b in (("pagina", pagina), ("testo", testo), ("immagine", img)):
+            for da in range(0, len(b), 1000000):
+                self.assertEqual(self.invia(base, tok, "pezzo", b[da:da + 1000000], f"&id={i}&f={f}&da={da}")[0], 200)
+            if b:
+                imp[f] = hashlib.sha256(b).hexdigest()
+        return self.invia(base, tok, "concludi", {"id": i, "impronte": imp})
+
+    def test_ricezione(self):
+        base, tok, altro, dati_api = self.servi(), self.token("casa"), self.token("lavoro"), self.token("bot", "capture,read")
+        for t in ("snp_" + "0" * 64, dati_api, "x"):
+            self.assertEqual(self.invia(base, t, "ciao")[0], 401)
+        self.assertEqual(self.invia(base, tok, "ciao")[1]["nome"], "casa")
+        r = urllib.request.Request(base + "/api.php?a=recent", headers={"Authorization": "Bearer " + tok})
+        with self.assertRaises(urllib.error.HTTPError) as e:         # e il token del browser non apre l'API
+            urllib.request.urlopen(r)
+        self.assertEqual(e.exception.code, 403)
+        e.exception.close()
+        for u in ("file:///etc/passwd", "javascript:alert(1)", "https://u:p@e.example/", "https://e.example/<b>", "", ["x"]):
+            self.assertEqual(self.invia(base, tok, "inizia", {"url": u})[0], 422, u)
+        self.assertEqual(self.invia(base, tok, "cattura", {"url": "http://127.0.0.1:1/"})[0], 422)
+        # pezzi fuori posto, invio di un altro, file non previsti, impronta sbagliata
+        i = self.invia(base, tok, "inizia", {"url": "https://intranet.invalid/a"})[1]["id"]
+        self.assertEqual(self.invia(base, tok, "pezzo", b"abc", f"&id={i}&f=pagina&da=0")[0], 200)
+        for q in ("&f=pagina&da=0", "&f=pagina&da=9", "&f=pagina"):
+            self.assertEqual(self.invia(base, tok, "pezzo", b"abc", f"&id={i}{q}")[0], 409)
+        for q in ("&f=../x&da=0", "&f=richiesta.json&da=0", "&da=0"):
+            self.assertEqual(self.invia(base, tok, "pezzo", b"abc", f"&id={i}{q}")[0], 400)
+        self.assertEqual(self.invia(base, altro, "pezzo", b"abc", f"&id={i}&f=testo&da=0")[0], 404)
+        self.assertEqual(self.invia(base, tok, "pezzo", b"abc", "&id=../../x&f=testo&da=0")[0], 404)
+        self.assertEqual(self.invia(base, tok, "pezzo", b"a" * (2 * 1024 * 1024 + 1), f"&id={i}&f=pagina&da=3")[0], 413)
+        self.assertEqual(self.invia(base, tok, "concludi", {"id": i, "impronte": {"pagina": "0" * 64}})[0], 422)
+        self.assertEqual(self.spedisci(base, tok, "https://intranet.invalid/a", b"<p>x", img=b"non e' un PNG")[0], 422)
+        self.assertEqual(list((self.data / ".arrivi").iterdir()), [])
+        # una pagina ostile arriva fino in fondo senza toccare il server ne' diventare pubblica
+        html = f"""<!doctype html><meta charset=utf-8><title>x</title><h1>Pagina interna</h1>{LUNGO}
+            <iframe src="file://{Sito.segreto}" width=600></iframe><img src="{self.url}/accettato"><script>document.body.textContent='BUCATO'</script>""".encode()
+        prima = Sito.accettati
+        code, j = self.spedisci(base, tok, "https://intranet.invalid/a", html, b"Pagina interna con parolaunica\n" * 5, tags="Lavoro", dati={"http_status": 200, "browser": "Firefox/<b>", "risorse_mancanti": 2})
+        self.assertEqual(code, 201, j)
+        s = j["short"]
+        r = self.aspetta(s)
+        d = self.data / s
+        self.assertEqual((r["status"], r["kind"], r["quality"], r["tags"], r["source"], r["http_status"], r["title"]),
+                         ("ready", "vista", "ok", "lavoro", "browser:casa", 200, "Titolo"), r["status_msg"])
+        self.assertEqual((d / "page.singlefile.html").read_bytes(), html)
+        self.assertEqual(Sito.accettati, prima)
+        self.assertFalse((self.arch / s).exists() or (self.arch / s).is_symlink())
+        t = subprocess.run(["pdftotext", d / "page.pdf", "-"], capture_output=True, text=True).stdout
+        self.assertIn("Pagina interna", t)
+        self.assertNotRegex(t, "SEGRETO|BUCATO")
+        t = " ".join(subprocess.run(["pdftotext", d / "verbale.pdf", "-"], capture_output=True, text=True).stdout.split())
+        self.assertIn("pagina inviata dal browser", t)
+        self.assertIn("non è stata scaricata dal server", t)
+        self.assertIn("non è stata scaricata dal server", self.verifica(c=r["verify_code"]))
+        self.assertIn(s, self.cerca("parolaunica tipo:vista")[1])
+        self.assertEqual(self.invia(base, tok, "stato", {"short": s})[1]["stato"], "ready")
+        self.assertEqual(self.invia(base, altro, "stato", {"short": s})[0], 404)
+        self.assertEqual(self.invia(base, tok, "ciao", {"url": "https://intranet.invalid/a"})[1]["prove"], 1)
+        # i file: niente senza accesso
+        class Fermo(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a):
+                return None
+        for x in ("", "shot.png", "capture.json"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.build_opener(Fermo).open(f"{base}/vista.php/{s}/{x}")
+            self.assertIn("login.php", e.exception.headers["Location"])
+            e.exception.close()
+        p = self.pagina("scheda.php", {"s": s})
+        self.assertIn(f"/snapper/vista.php/{s}/page.singlefile.html", p)
+        self.assertNotIn(f"/archives/{s}", p + self.pagina("index.php") + self.pagina("index.php", {"view": "ledger"}))
+        self.assertNotIn("resnap.php", p)
+        self.pagina("resnap.php", post={"short": s})
+        # stessa pagina di nuovo: nuova versione della stessa catena
+        s2 = self.spedisci(base, tok, "https://intranet.invalid/a", html)[1]["short"]
+        self.assertEqual(self.aspetta(s2)["parent_short"], s)
+
+    def test_collega_browser(self):
+        self.pagina("browser.php", post={"a": "collega", "nome": "Firefox <Casa>"})
+        c = sqlite3.connect(self.db)
+        r = c.execute("SELECT id, scopes, token_hash FROM api_tokens WHERE name='firefox-casa'").fetchone()
+        self.assertEqual((r[1], len(r[2])), ("browser", 64))
+        self.assertIn("firefox-casa", self.pagina("browser.php"))
+        self.pagina("browser.php", post={"a": "scollega", "id": r[0]})
+        self.assertTrue(c.execute("SELECT revoked FROM api_tokens WHERE id=?", (r[0],)).fetchone()[0])
+        # un token dell'API non si revoca e non si sostituisce da qui
+        self.token("api-vera", "capture")
+        i = c.execute("SELECT id FROM api_tokens WHERE name='api-vera'").fetchone()[0]
+        self.pagina("browser.php", post={"a": "scollega", "id": i})
+        c.execute("UPDATE api_tokens SET revoked=CURRENT_TIMESTAMP WHERE name='firefox-casa'")
+        c.commit()
+        self.pagina("browser.php", post={"a": "collega", "nome": "api-vera"})
+        self.assertEqual(c.execute("SELECT scopes, revoked FROM api_tokens WHERE id=?", (i,)).fetchone(), ("capture", None))
+        c.close()
+
+    def test_estensione(self):
+        """L'estensione vera, in Chromium, dalla pagina aperta alla prova conclusa."""
+        base, tok = self.servi(), self.token("chromium")
+        est = self.tmp / "estensione"
+        shutil.copytree(REPO / "estensione", est)
+        m = json.loads((est / "manifest.json").read_text())
+        # in esercizio li concede il clic sull'icona, che qui non c'e'
+        m["host_permissions"] = ["<all_urls>"]
+        (est / "manifest.json").write_text(json.dumps(m))
+        args = cap.chrome_args
+        def con_estensione(*a):
+            via = ("--disable-extensions", "--proxy", "--host-resolver", "--disable-component-extensions")
+            return [x for x in args(*a) if not x.startswith(via)][:-1] + [f"--load-extension={est}", f"--disable-extensions-except={est}", "about:blank"]
+        cap.chrome_args = con_estensione
+        try:
+            proc, profilo, fr, to = cap.launch(1, os.environ.get("SNAPPER_NO_SANDBOX") == "1")
+        finally:
+            cap.chrome_args = args
+        self.addCleanup(cap.close, proc, profilo, to, fr)
+        cdp = cap.CDP(fr, to)
+        sfondo = None
+        for _ in range(60):
+            for t in cdp.call("Target.getTargets", session=None)["targetInfos"]:
+                if t["type"] == "service_worker" and t["url"].endswith("/sfondo.js"):
+                    sfondo = t
+            if sfondo:
+                break
+            time.sleep(.25)
+        self.assertTrue(sfondo, "estensione non caricata")
+        sw = cdp.call("Target.attachToTarget", {"targetId": sfondo["targetId"], "flatten": True}, session=None)["sessionId"]
+        def js(x, sessione=sw, tempo=90):
+            r = cdp.call("Runtime.evaluate", {"expression": x, "awaitPromise": True, "returnByValue": True}, tempo, session=sessione)
+            self.assertNotIn("exceptionDetails", r, x)
+            return r["result"].get("value")
+        self.assertIn("HTTPS", js("(async()=>{try{leggiCodice('http://casa.example/snapper#snp_'+'0'.repeat(64))}catch(e){return e.message}})()"))
+        self.assertEqual(js(f"azioni.collega({{codice:'{base}#{tok}'}}).then(r=>r.nome)"), "chromium")
+        url = self.url + "/riservata"
+        tab = js(f"chrome.tabs.create({{url:'{url}',active:true}}).then(t=>t.id)")
+        for _ in range(60):
+            if js(f"chrome.tabs.get({tab}).then(t=>t.status+t.title)") == "completeArea riservata":
+                break
+            time.sleep(.25)
+        s = js(f"archivia({tab},'vista',{{url:'{url}',tags:'prova'}})")
+        self.assertTrue(s, js(f"chrome.storage.session.get('s{tab}').then(x=>JSON.stringify(x))"))
+        r = self.aspetta(s)
+        d = self.data / s
+        self.assertEqual((r["status"], r["kind"], r["title"], r["tags"], r["http_status"]), ("ready", "vista", "Area riservata", "prova", 200), r["status_msg"])
+        h = (d / "page.singlefile.html").read_text()
+        for x in ("Ciao Ada", "RESO-DAL-JAVASCRIPT", "NELL-OMBRA", 'shadowrootmode="open"', "data:image/svg+xml", "rgb(1, 2, 3)", 'data-snapper-riquadro'):
+            self.assertIn(x, h)
+        for x in ("SEGRETISSIMA", "SCRITTO-ORA", "bozza-html", "predefinito", "<script", "onload", 'action="'):
+            self.assertNotIn(x, h)
+        self.assertNotRegex(h, r'url\("?/|src="(/|http)')
+        t = (d / "text.txt").read_text()
+        self.assertIn("RESO-DAL-JAVASCRIPT", t)
+        self.assertNotIn("SEGRETISSIMA", t)
+        j = json.loads((d / "capture.json").read_text())
+        self.assertEqual((j["estensione"], j["collegamento"], j["risorse_mancanti"]), (m["version"], "chromium", 1))
+        self.assertGreaterEqual(j["altezza_catturata"], j["altezza_documento"] - 2)
+        # immagine intera: la barra fissa solo in cima, il riquadro rosso in fondo
+        blu, rosso, alto = self.colori(d / "shot.png")
+        self.assertEqual(blu, [0, 40])
+        self.assertGreater(rosso[0], alto - 200)
+        # la pagina e' tornata com'era
+        self.assertEqual(js(f"inPagina({tab},()=>[scrollY,getComputedStyle(document.querySelector('header')).visibility,pw.value,document.querySelector('header').getAttribute('style')].join('|'))"), "0|visible|SEGRETISSIMA|")
+        # permessi dei messaggi, e cattura dal server
+        self.assertEqual(js("azioni.risorsa({url:'https://e.example/x.png'},{tab:{id:-1}}).then(()=>1,e=>e.message)"), "richiesta non ammessa")
+        js(f"archivia({tab},'server',{{url:'http://127.0.0.1:1/'}})")
+        self.assertIn("Il server non può aprire", js(f"chrome.storage.session.get('s{tab}').then(x=>x['s{tab}'].errore)"))
+
+    def colori(self, png):
+        """righe occupate dal blu e dal rosso pieni a sinistra, e altezza (PNG a 8 bit)"""
+        import struct
+        import zlib
+        b, i, dati = png.read_bytes(), 8, b""
+        while i < len(b):
+            n, t = struct.unpack(">I4s", b[i:i + 8])
+            if t == b"IHDR":
+                w, h, _, tipo = struct.unpack(">IIBB", b[i + 8:i + 18])
+            elif t == b"IDAT":
+                dati += b[i + 8:i + 8 + n]
+            i += 12 + n
+        k = {2: 3, 6: 4}[tipo]
+        raw, prec, righe = zlib.decompress(dati), bytearray(w * k), []
+        for y in range(h):
+            f, r = raw[y * (w * k + 1)], bytearray(raw[y * (w * k + 1) + 1:(y + 1) * (w * k + 1)])
+            for x in range(len(r)):
+                a, u, c = (r[x - k] if x >= k else 0), prec[x], (prec[x - k] if x >= k else 0)
+                if f == 1:
+                    r[x] = (r[x] + a) & 255
+                elif f == 2:
+                    r[x] = (r[x] + u) & 255
+                elif f == 3:
+                    r[x] = (r[x] + (a + u) // 2) & 255
+                elif f == 4:
+                    p = a + u - c
+                    r[x] = (r[x] + min((abs(p - a), 0, a), (abs(p - u), 1, u), (abs(p - c), 2, c))[2]) & 255
+            righe.append(tuple(r[300 * k:300 * k + 3]))
+            prec = r
+        def tratto(c):
+            y = [n for n, x in enumerate(righe) if x == c]
+            return [y[0], y[-1] + 1] if y else []
+        return tratto((0, 0, 255)), tratto((255, 0, 0)), h
 
 
 if __name__ == "__main__":

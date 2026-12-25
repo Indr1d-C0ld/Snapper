@@ -70,6 +70,7 @@ $pdo->prepare('DELETE FROM wiki_jobs WHERE short=?')->execute([$short]);
 $pdo->prepare('DELETE FROM site_pages WHERE short=?')->execute([$short]);
 $pdo->prepare('DELETE FROM site_pages_fts WHERE short=?')->execute([$short]);
 $pdo->prepare('DELETE FROM site_jobs WHERE short=?')->execute([$short]);
+$pdo->prepare('DELETE FROM wayback WHERE short=?')->execute([$short]);
 $pdo->exec('DELETE FROM wiki_pages WHERE id NOT IN (SELECT wiki_page FROM wiki_revisions)
                                     AND id NOT IN (SELECT wiki_page FROM wiki_jobs)');
 $pdo->commit();

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-25 — Estensione, WACZ e Wayback Machine
+
+**Per aggiornare**: `deploy/aggiorna.sh`. A mano: `migrate.php` va eseguito *prima* di
+copiare gli altri file (tabella `wayback`), e nella conf di Apache si aggiungono
+`waczlib` e `waybacklib` all'elenco dei file negati. L'estensione si installa a parte,
+nel browser: cartella `estensione/`.
+
+- **Estensione per il browser** (Chrome, Chromium, Edge, Brave, Firefox): archivia la pagina
+  aperta dal server, oppure com'è nel browser, anche dopo un accesso o dove i robot sono
+  bloccati. Si collega dalla pagina «Estensione» con un codice che si revoca.
+- Le pagine inviate dal browser sono un tipo di prova a sé («Dal browser», `tipo:vista`):
+  verbale e verifica dicono che il server non le ha scaricate, e i loro file si aprono
+  solo dopo l'accesso, mai da `/archives/`.
+- **Esportazione WACZ** di pagine e siti con WARC, dalla scheda o con `prova.php wacz`:
+  si riapre in ReplayWeb.page e porta con sé manifesto, marche e verbale.
+- **Confronto con la Wayback Machine**: copia più vicina alla data della prova, parole in
+  comune e differenze nel testo. Solo su richiesta.
+
 ## 2026-12-25 — Archivio consultabile
 
 **Per aggiornare**: `deploy/aggiorna.sh`. A mano: `migrate.php` va eseguito *prima* di

@@ -35,6 +35,12 @@ if (in_array($row['kind'] ?? 'page', ['wiki', 'wikiexport'], true)) {
     exit;
 }
 
+if (($row['kind'] ?? 'page') === 'vista') {
+    $_SESSION['flash'] = 'Questa pagina è arrivata dal tuo browser: per una nuova versione riaprila lì e usa l\'estensione.';
+    header('Location: /snapper/scheda.php?s=' . rawurlencode($short));
+    exit;
+}
+
 [$ok, $reason, $host] = validate_public_url((string)$row['url']);
 if ($ok && ($row['kind'] ?? 'page') === 'site') {
     // un sito si riscarica con le stesse opzioni, come nuova versione della catena

@@ -9,6 +9,9 @@ require __DIR__ . '/config.php';
 require __DIR__ . '/lib.php';
 require __DIR__ . '/cercalib.php';
 require __DIR__ . '/provalib.php';
+require __DIR__ . '/crawllib.php';
+require __DIR__ . '/waczlib.php';
+require __DIR__ . '/waybacklib.php';
 require_login();
 
 $pdo = db();
@@ -24,9 +27,10 @@ if (!$row) {
 $csrf  = csrf_token();
 $short = (string)$row['short'];
 $dir   = DATA_DIR . "/$short";
-$base  = '/archives/' . rawurlencode($short);
+$base  = prova_base($row);
 $kind  = $row['kind'] ?? 'page';
 $isWiki = in_array($kind, ['wiki', 'wikiexport'], true);
+$isVista = $kind === 'vista';
 $ready = $row['status'] === 'ready';
 $live  = in_array($row['status'], ['pending', 'running'], true);
 $flash = $_SESSION['flash'] ?? null;
@@ -35,8 +39,9 @@ unset($_SESSION['flash']);
 // versioni: la catena delle ri-catture, piu' le altre prove dello stesso indirizzo
 $capo = $row['parent_short'] ?: $short;
 $v = $pdo->prepare("SELECT short, url, title, ts, status, quality, status_msg, size_bytes, diff_pct, http_status, kind, parent_short, manifest_sha
-                    FROM snapshots WHERE short=? OR parent_short=? OR (url=? AND COALESCE(kind,'page')=?) ORDER BY ts DESC, id DESC LIMIT 200");
-$v->execute([$capo, $capo, $row['url'], $kind]);
+                    FROM snapshots WHERE short=? OR parent_short=? OR (url=? AND CASE COALESCE(kind,'page') WHEN 'vista' THEN 'page' ELSE COALESCE(kind,'page') END = ?) ORDER BY ts DESC, id DESC LIMIT 200");
+// una pagina vista dal browser e la stessa pagina presa dal server stanno insieme: si possono confrontare
+$v->execute([$capo, $capo, $row['url'], $isVista ? 'page' : $kind]);
 $vers = $v->fetchAll();
 $perCodice = array_column($vers, null, 'short');
 
@@ -64,14 +69,14 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
 
 <div class="wk-head">
   <div>
-    <span class="wk-kicker">Prova <?= h($short) ?></span>
+    <span class="wk-kicker">Prova <?= h($short) ?><?= $isVista ? ' · inviata dal browser' : '' ?></span>
     <h2 class="wk-title"><?= h($row['title'] ?: host_of($row['url'])) ?></h2>
     <a class="u" href="<?= h($row['url']) ?>" target="_blank" rel="noopener noreferrer"><?= h($row['url']) ?></a>
   </div>
   <div class="wk-actions">
     <?php if ($ready): ?><a class="wk-btn" href="<?= $base ?>/" target="_blank" rel="noopener">Apri la copia</a><?php endif; ?>
     <?php if ($ready && $kind === 'site'): ?><a class="wk-btn ghost" href="sites.php?site=<?= h($short) ?>">Pagine del sito</a><?php endif; ?>
-    <?php if (!$isWiki && !$live): ?>
+    <?php if (!$isWiki && !$isVista && !$live): ?>
     <form action="resnap.php" method="post" onsubmit="return confirm('Ri-catturare ora come nuova versione?')">
       <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
       <button type="submit" class="ghost">Ri-cattura</button>
@@ -121,12 +126,15 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
           ['Risposta', trim(($row['http_status'] ?? '') . ' · ' . ($row['content_type'] ?? ''), ' ·')],
           ['Durata', !empty($row['capture_ms']) ? round($row['capture_ms'] / 1000) . ' s' : ''],
           ['Peso', human_size((int)$row['size_bytes'])], ['Richiesta da', $row['source'] ?? ''],
+          ['Inviata da', $isVista ? 'estensione, «' . ($cap['collegamento'] ?? '') . '»' : ''],
           ['Browser', $cap['browser'] ?? ''], ['Certificato emesso da', $cap['tls']['issuer'] ?? ''],
       ]) ?></dl>
       <?php if ($ready): $files = ['verbale.pdf' => 'Verbale', 'shot.png' => 'PNG', 'page.pdf' => 'PDF', 'text.txt' => 'Testo', 'page.singlefile.html' => 'Un solo file',
               'site/index.html' => 'Copia statica', 'diff.png' => 'Differenze', 'capture.json' => 'Dati tecnici', 'bundle.zip' => 'ZIP']; ?>
       <p class="chips"><?php foreach ($files as $f => $l): if (is_file("$dir/$f")): ?><a class="chip" href="<?= $base ?>/<?= $f ?>" target="_blank" rel="noopener"><?= $l ?></a><?php endif; endforeach; ?>
-        <?php if (is_file("$dir/warc/$short.warc.gz")): ?><a class="chip" href="replay.php?short=<?= h($short) ?>">Visore WARC</a><?php endif; ?></p>
+        <?php if (is_file("$dir/warc/$short.warc.gz")): ?><a class="chip" href="replay.php?short=<?= h($short) ?>">Visore WARC</a><?php endif; ?>
+        <?php if (wacz_possibile($short)): ?><a class="chip" href="wacz.php?s=<?= h($short) ?>">WACZ</a><?php endif; ?></p>
+      <?php if ($isVista): ?><p class="hint"><?= h(PV_VISTA) ?> I suoi file si aprono solo dopo l'accesso.</p><?php endif; ?>
       <?php endif; ?>
     </div>
 
@@ -152,9 +160,9 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
     <?php foreach ($vers as $x): $s = (string)$x['short']; $qui = $s === $short; ?>
       <tr<?= $qui ? ' class="qui" aria-current="true"' : '' ?>>
         <td class="nowrap"><?= h(ts_local($x['ts'])) ?></td>
-        <td><?= $qui ? '<b>' . h($s) . '</b> · questa' : '<a href="scheda.php?s=' . h($s) . '">' . h($s) . '</a>' ?></td>
+        <td><?= $qui ? '<b>' . h($s) . '</b> · questa' : '<a href="scheda.php?s=' . h($s) . '">' . h($s) . '</a>' ?><?= $x['kind'] === 'vista' ? ' · dal browser' : '' ?></td>
         <td class="nowrap"><?= status_stamp((string)$x['status'], $x['quality'] ?? null) ?></td>
-        <td class="nowrap"><?php if ($x['diff_pct'] !== null): ?><a href="/archives/<?= h($s) ?>/diff.png" target="_blank" rel="noopener">Δ <?= h(number_format((float)$x['diff_pct'], 1, ',', '')) ?>%</a> dalla precedente<?php else: ?>—<?php endif; ?></td>
+        <td class="nowrap"><?php if ($x['diff_pct'] !== null): ?><a href="<?= prova_base($x) ?>/diff.png" target="_blank" rel="noopener">Δ <?= h(number_format((float)$x['diff_pct'], 1, ',', '')) ?>%</a> dalla precedente<?php else: ?>—<?php endif; ?></td>
         <td class="nowrap col-sec"><?= h(human_size((int)$x['size_bytes'])) ?></td>
         <td class="nowrap"><?php if (!$qui && $ready && !$isWiki && $kind !== 'site' && $x['status'] === 'ready'): ?><a href="scheda.php?s=<?= h($short) ?>&amp;con=<?= h($s) ?>#confronto">confronta con questa</a><?php else: ?>—<?php endif; ?></td>
       </tr>
@@ -162,6 +170,56 @@ $rows = fn(array $r) => implode('', array_map(fn($x) => (string)$x[1] === '' ? '
     </tbody>
   </table></div>
 </div>
+
+<?php if (wb_possibile($row)):
+    $wb = wb_leggi($pdo, $short);
+    $quando = wb_quando($row);
+    $c = $wb['confronto'] ?? null; ?>
+<div class="panel" id="wayback">
+  <h2>Wayback Machine</h2>
+  <?php if (!$wb): ?>
+  <p class="hint">Internet Archive conserva copie di molte pagine, indipendenti da questo server. Snapper cerca quella più vicina alla data della prova e ne confronta il contenuto.</p>
+  <?php else: ?>
+  <?php if (!empty($wb['errore'])): ?><p class="flash"><?= h($wb['errore']) ?></p><?php endif; ?>
+  <?php if (!$wb['copie'] && empty($wb['errore'])): ?><p>La Wayback Machine non ha copie riuscite di questo indirizzo.</p><?php endif; ?>
+  <?php if ($c): ?>
+  <p class="wb-esito"><?php if ($c['identica']): ?><b>Contenuto identico, byte per byte</b>
+    <?php elseif ($c['affinita'] !== null): ?><b><?= number_format(100 * $c['affinita'], $c['affinita'] > .995 && $c['affinita'] < 1 ? 2 : 0, ',', '') ?>% di parole in comune</b>
+    <?php else: ?><b>File diversi</b><?php endif; ?>
+    con la <a href="<?= h(wb_url($c['ts'], $c['url'])) ?>" target="_blank" rel="noopener noreferrer">copia di Internet Archive del <?= h(ts_local(gmdate('Y-m-d H:i:s', wb_secondi($c['ts'])))) ?></a>, <?= h(wb_distanza($c['ts'], $quando)) ?>.</p>
+  <p class="hint">Si confrontano i due documenti così come il sito li ha inviati, prima del JavaScript.
+    <?php if (isset($c['parole']) && min($c['parole']) < 50): ?>Qui contengono poco testo (<?= (int)$c['parole'][0] ?> e <?= (int)$c['parole'][1] ?> parole): il confronto dice poco.<?php endif; ?>
+    <?php if (!empty($c['troncata'])): ?>La copia superava i 25 MB: ne è stata letta solo una parte.<?php endif; ?></p>
+  <?php endif; ?>
+  <?php if ($wb['copie']): ?>
+  <div class="tbl-scroll"><table class="ledger"><thead><tr><th>Copia</th><th>Rispetto alla prova</th><th>Contenuto</th></tr></thead><tbody>
+    <?php foreach ($wb['copie'] as $x): ?>
+    <tr<?= $c && $c['ts'] === $x['ts'] ? ' class="qui"' : '' ?>>
+      <td class="nowrap"><a href="<?= h(wb_url($x['ts'], $x['url'])) ?>" target="_blank" rel="noopener noreferrer"><?= h(ts_local(gmdate('Y-m-d H:i:s', wb_secondi($x['ts'])))) ?></a></td>
+      <td class="nowrap"><?= h(wb_distanza($x['ts'], $quando)) ?></td>
+      <td><?php if ($c && $c['ts'] === $x['ts']): ?>confrontata<?php else: ?>
+        <form action="wayback.php" method="post" data-attesa><input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
+          <input type="hidden" name="ts" value="<?= h($x['ts']) ?>"><button type="submit" class="ghost">Confronta</button></form><?php endif; ?></td>
+    </tr>
+    <?php endforeach; ?>
+  </tbody></table></div>
+  <?php endif; ?>
+  <?php if ($c && !$c['identica'] && $wb['testo'] !== null && ($noi = wb_nostro($row)) && ($t = wb_testo($noi['corpo'], $noi['ctype'])) !== null):
+      require_once __DIR__ . '/wikidiff.php';
+      [$A, $B] = [wb_righe($wb['testo']), wb_righe($t)];
+      if ($A != $B): ?>
+  <details class="panel"><summary>Differenze nel testo, dalla copia di Internet Archive a questa prova</summary><?= wd_render_static(wd_blocks($A, $B, ['ws' => true, 'gran' => 'word']), $A, $B, 1) ?></details>
+  <?php endif; endif; ?>
+  <?php endif; ?>
+  <div class="wk-actions">
+    <form action="wayback.php" method="post" data-attesa><input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="short" value="<?= h($short) ?>">
+      <button type="submit"><?= $wb ? 'Cerca di nuovo' : 'Cerca una copia' ?></button></form>
+    <a class="wk-btn ghost" href="https://web.archive.org/save/<?= h(strtr(explode('#', (string)$row['url'], 2)[0], [' ' => '%20'])) ?>" target="_blank" rel="noopener noreferrer"
+      onclick="return confirm('Internet Archive visiterà la pagina adesso e ne pubblicherà una copia. Continuare?')">Chiedi una copia nuova</a>
+  </div>
+  <p class="hint">Internet Archive riceve l'indirizzo della pagina e l'IP di questo server.<?= $wb ? ' Ultima ricerca: ' . h(ts_local($wb['at'])) . '.' : '' ?></p>
+</div>
+<?php endif; ?>
 
 <?php
 $con = (string)($_GET['con'] ?? '');
@@ -182,6 +240,11 @@ if ($con !== '' && $con !== $short && isset($perCodice[$con]) && !$isWiki && $ki
 </div>
 <script src="/snapper/assets/dalvivo.js"></script>
 <script>
+document.addEventListener('submit', function (e) {
+  if (!e.target.matches('[data-attesa]')) return;
+  document.querySelectorAll('[data-attesa] button').forEach(b => { b.disabled = true; });
+  e.target.querySelector('button').textContent = 'Attendi, può volerci un minuto…';
+});
 document.addEventListener('click', function (e) {
   const b = e.target.closest('[data-aggiungi]');
   if (!b) return;

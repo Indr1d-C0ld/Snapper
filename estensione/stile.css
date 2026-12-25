@@ -1,0 +1,17 @@
+:root{--bg:#17150f;--paper:#f2ecdd;--muted:#b0a78f;--line:#4a4233;--red:#c8402f;--amber:#d79a3f}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--paper);font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif}
+.popup{width:330px}
+header{display:flex;justify-content:space-between;align-items:baseline;padding:.7rem 1rem;border-bottom:2px solid var(--red)}
+h1{font-size:1.05rem;margin:0}h2{font-size:1rem;margin:1.6rem 0 .4rem}
+main{padding:.8rem 1rem 1rem}.opzioni header,.opzioni main{max-width:40rem;margin:0 auto}
+p{margin:0 0 .7rem;overflow-wrap:anywhere}#titolo{font-weight:600;max-height:4.5em;overflow:hidden}
+.nota{color:var(--muted);font-size:12.5px;line-height:1.4}.nota:empty{display:none}
+label{display:block;font-size:12.5px;margin-bottom:.25rem}
+input{width:100%;padding:.5rem .6rem;margin-bottom:.8rem;background:#0f0e0a;color:inherit;border:1px solid var(--line);border-radius:3px;font:inherit}
+button,.bottone{display:block;width:100%;padding:.55rem .8rem;margin-bottom:.4rem;text-align:center;font:600 14px/1.2 inherit;font-family:inherit;
+  color:var(--paper);background:transparent;border:1px solid var(--muted);border-radius:3px;cursor:pointer;text-decoration:none}
+.opzioni button{display:inline-block;width:auto}
+.primo{background:var(--red);border-color:var(--red);color:#fff}
+button:hover,.bottone:hover{filter:brightness(1.15)}:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+a{color:#d8cdb2}.male{color:#ee9f92}progress{width:100%;height:6px;accent-color:var(--red)}

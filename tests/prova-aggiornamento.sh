@@ -49,7 +49,7 @@ vecchio
 echo "=== --prova non cambia nulla"
 bash "$A" --prova
 vecchio
-if sqlite3 /srv/snapshots/snapper.db 'SELECT tappa FROM snapshots' 2>/dev/null; then exit 1; fi
+if sqlite3 /srv/snapshots/snapper.db 'SELECT short FROM wayback' 2>/dev/null; then exit 1; fi
 
 echo "=== una cattura in corso ferma l'aggiornamento"
 runuser -u www-data -- bash -c "exec -a '$APP/worker.sh' sleep 300" & sleep 1

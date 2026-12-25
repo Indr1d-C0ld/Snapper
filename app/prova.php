@@ -5,6 +5,7 @@ declare(strict_types=1);
  *   prova.php sigilla <codice>|--tutte     impronte e marche di oggi per le prove che ne sono prive
  *   prova.php verbale <codice>|--tutte     (ri)genera il verbale PDF
  *   prova.php controlla <codice>|--tutte   ricalcola le impronte e verifica le marche
+ *   prova.php wacz <codice> <file.wacz>    esporta in formato WACZ (ReplayWeb.page, pywb)
  *   prova.php codice <codice>              nuovo codice di verifica: il vecchio smette di valere */
 
 if (PHP_SAPI !== 'cli') {
@@ -16,8 +17,22 @@ require __DIR__ . '/lib.php';
 require __DIR__ . '/provalib.php';
 
 [$op, $che] = [$argv[1] ?? '', $argv[2] ?? ''];
+if ($op === 'wacz' && ($out = $argv[3] ?? '') !== '') {
+    require __DIR__ . '/waczlib.php';
+    $row = pv_row($che);
+    $h = null;
+    if (!$row || $row['status'] !== 'ready' || !wacz_possibile($che)) {
+        $err = 'nessun WARC da esportare, o piu\' grande di 4 GB';
+    } elseif (!($h = @fopen($out, 'xb'))) {
+        $err = "$out esiste gia' o non si puo' scrivere";
+    } else {
+        $err = wacz_scrivi(wacz_parti($row), (string)($row['done_at'] ?: $row['ts']), $h) && fclose($h) ? '' : 'scrittura non riuscita';
+    }
+    echo "$che: " . ($err === '' ? "esportata in $out" : "FALLITA: $err") . "\n";
+    exit($err === '' ? 0 : 1);
+}
 if (!in_array($op, ['sigilla', 'verbale', 'controlla', 'codice'], true) || $che === '' || ($op === 'codice' && $che === '--tutte')) {
-    fwrite(STDERR, "Uso: php prova.php sigilla|verbale|controlla <codice>|--tutte\n     php prova.php codice <codice>\n");
+    fwrite(STDERR, "Uso: php prova.php sigilla|verbale|controlla <codice>|--tutte\n     php prova.php codice <codice>\n     php prova.php wacz <codice> <file.wacz>\n");
     exit(2);
 }
 $list = $che === '--tutte'

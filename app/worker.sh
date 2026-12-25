@@ -83,19 +83,22 @@ host_is_private(){
   return 1
 }
 host_resolves(){ getent ahosts "$1" >/dev/null 2>&1; }
+# Il tipo si legge dal database, non dall'URL: un link a Wikipedia salvato
+# dal modulo normale resta una cattura di pagina come le altre.
+KIND="$(printf '{}' | "$PHP" "$DBHELP" get "$SHORT" 2>/dev/null \
+  | "$PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo $j["kind"]??"";' || true)"
 URL_HOST="$(host_of_url "$URL")"
 [ -z "$URL_HOST" ] && fail "URL senza host riconoscibile"
 # La risolvibilita' va verificata davvero: senza questo controllo un dominio
 # inesistente supera la guardia e piu' avanti finiamo per archiviare (e
 # marcare temporalmente) la pagina d'errore del browser.
-host_resolves "$URL_HOST" || fail "host non risolvibile: $URL_HOST"
-if [ "${SNAPPER_TEST:-}" != "1" ] && host_is_private "$URL_HOST"; then fail "host non pubblico: $URL_HOST"; fi
+# Una pagina inviata dal browser ("vista") e' gia' qui: non si contatta nessuno.
+if [ "$KIND" != "vista" ]; then
+  host_resolves "$URL_HOST" || fail "host non risolvibile: $URL_HOST"
+  if [ "${SNAPPER_TEST:-}" != "1" ] && host_is_private "$URL_HOST"; then fail "host non pubblico: $URL_HOST"; fi
+fi
 
 # ---- prove di tipo Wikipedia: le esegue wiki-worker.php ------------------
-# Il tipo si legge dal database, non dall'URL: un link a Wikipedia salvato
-# dal modulo normale resta una cattura di pagina come le altre.
-KIND="$(printf '{}' | "$PHP" "$DBHELP" get "$SHORT" 2>/dev/null \
-  | "$PHP" -r '$j=json_decode(stream_get_contents(STDIN),true);echo $j["kind"]??"";' || true)"
 if [ "$KIND" = "wiki" ] || [ "$KIND" = "wikiexport" ]; then
   trap - ERR EXIT
   log "START $SHORT :: Wikipedia ($URL)"
@@ -119,6 +122,7 @@ log "START $SHORT :: $URL"
 # parte, la cattura si ferma: meglio nessuna prova che una prova senza barriera.
 PROXY_PID=""; PROXY_PORT=""; PROXY_SOCK=""
 USE_PROXY="$("$PHP" -r 'require $argv[1]; echo (defined("WORKER_PROXY") && !WORKER_PROXY) ? 0 : 1;' "$APPDIR/config.php" 2>/dev/null || echo 1)"
+[ "$KIND" = "vista" ] && USE_PROXY=0       # nessun traffico da filtrare
 if [ "$USE_PROXY" = "1" ]; then
   SELF_IPS="$("$PHP" -r 'require $argv[1]."/config.php"; require $argv[1]."/lib.php"; require $argv[1]."/crawllib.php"; echo json_encode(crawl_self_ips());' "$APPDIR" 2>/dev/null || echo '[]')"
   # cartella creata da install-browser.sh: se c'e', il proxy ascolta anche li'
@@ -137,11 +141,11 @@ fi
 
 # avanzamento dal vivo: solo per l'interfaccia, un errore qui non conta
 tappa(){ "$PHP" -r 'echo json_encode(["tappa"=>$argv[1]]);' "$1" | "$PHP" "$DBHELP" tappa "$SHORT" 2>/dev/null || true; }
-tappa "1/6 Contatto il sito"
+[ "$KIND" = "vista" ] || tappa "1/6 Contatto il sito"
 
 # ---- 0) preflight HTTP: stato, url finale, content-type ------------------
 HTTP_CODE=""; FINAL_URL=""; CTYPE=""; CAP_WARN=""
-if [ -n "$CURL" ]; then
+if [ -n "$CURL" ] && [ "$KIND" != "vista" ]; then
   META="$("$CURL" -sS -A "$UA" -L --max-redirs 5 --connect-timeout 15 --max-time 40 \
         -o /dev/null -w '%{http_code}\t%{url_effective}\t%{content_type}' "$URL" 2>>"$LOG" || true)"
   HTTP_CODE="$(printf '%s' "$META" | cut -f1)"
@@ -176,7 +180,26 @@ TITLE=""; ENTRY=""; REL=""; QUALITY="ok"; QMSG=""; IS_PDF=0
 case "${CTYPE,,}" in application/pdf*|application/x-pdf*) IS_PDF=1 ;; esac
 
 # ---- 1) un PDF e' gia' il documento: si conserva l'originale, intatto ------
-if [ "$IS_PDF" -eq 1 ] && [ "${HTTP_CODE:-0}" -lt 400 ]; then
+if [ "$KIND" = "vista" ]; then
+  # ---- 1b) pagina inviata dal browser: ricevi.php ne ha gia' controllato le impronte
+  tappa "2/6 Preparo la pagina ricevuta dal browser"
+  [ -s "$ROOT/page.singlefile.html" ] && [ -s "$ROOT/capture.json" ] || fail "la pagina inviata dal browser non c'e'"
+  HTTP_CODE="$(jget http_status)"; FINAL_URL="$URL"; CTYPE="text/html"
+  "$PHP" -r 'echo json_encode(["final_url"=>$argv[1],"http_status"=>$argv[2]?:null,"content_type"=>"text/html"]);' \
+    "$URL" "$HTTP_CODE" | "$PHP" "$DBHELP" meta "$SHORT" || true
+  if [ -s "$ROOT/shot.png" ] && command -v convert >/dev/null 2>&1; then
+    run_t 60 convert "$ROOT/shot.png" -resize 480x "$ROOT/thumb.webp" 2>/dev/null || true
+  fi
+  # il PDF si stampa dall'HTML ricevuto, senza script e senza rete (limite di capture.py: 8 MB)
+  if [ "$(wc -c < "$ROOT/page.singlefile.html")" -lt 8000000 ]; then
+    run_t 120 python3 "$APPDIR/capture.py" stampa "$ROOT" "$ROOT/page.singlefile.html" \
+      --service "${SNAPPER_BROWSER:-/run/snapper-browser.sock}" 2>>"$LOG" || log "PDF della pagina ricevuta non generato"
+  else
+    log "pagina ricevuta troppo pesante per il PDF"
+  fi
+  MISSING="$(jget risorse_mancanti)"
+  if [ "${MISSING:-0}" -gt 0 ] 2>/dev/null; then CAP_WARN="$MISSING risorse della pagina non incluse (immagini o stili non raggiungibili dal browser)"; fi
+elif [ "$IS_PDF" -eq 1 ] && [ "${HTTP_CODE:-0}" -lt 400 ]; then
   tappa "2/6 Scarico il PDF"
   "$CURL" -sS -A "$UA" -L --max-redirs 5 --connect-timeout 15 --max-time 300 --max-filesize 524288000 \
     -D "$ROOT/intestazioni.txt" -o "$ROOT/page.pdf" "${FINAL_URL:-$URL}" 2>>"$LOG" || log "download del PDF fallito"
@@ -478,7 +501,9 @@ if [ -n "$ZIP" ]; then
 fi
 
 # ---- 13) permalink ---------------------------------------
-ln -sfn "$ROOT" "$ARCH/${SHORT}" || log "symlink non creato"
+# /archives/ e' pubblico: una pagina inviata dal browser puo' essere cio' che si vede
+# dopo un accesso, e si apre solo da vista.php
+[ "$KIND" = "vista" ] || ln -sfn "$ROOT" "$ARCH/${SHORT}" || log "symlink non creato"
 
 # ---- 14) DB + FTS (prepared statement via PHP) ----------
 SIZE="$(du -sb --exclude='.home' "$ROOT" | awk '{print $1}')"

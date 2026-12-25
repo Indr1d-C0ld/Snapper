@@ -51,40 +51,6 @@ function rp_raw_url(string $short, string $url): string
     return 'replay.php?' . http_build_query(['short' => $short, 'u' => $url, 'raw' => 1, 'k' => rp_sign($short, $url, $exp)]);
 }
 
-/** indice CDXJ della prova: url => [offset, length, mime, status] */
-function rp_index(string $root, string $short): array
-{
-    $out = [];
-    foreach (@file("$root/warc/$short.cdxj", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-        $j = json_decode((string)(explode(' ', $line, 3)[2] ?? ''), true);
-        if (is_array($j) && isset($j['url'])) {
-            $out[(string)$j['url']] = $j;          // l'ultimo scambio per URL
-        }
-    }
-    return $out;
-}
-
-/** legge un record dal WARC: [intestazioni WARC, intestazioni HTTP grezze, corpo, blocco] */
-function rp_record(string $root, string $short, array $e): ?array
-{
-    $fh = @fopen("$root/warc/$short.warc.gz", 'rb');
-    if (!$fh) return null;
-    fseek($fh, (int)$e['offset']);
-    $gz = (string)fread($fh, (int)$e['length']);
-    fclose($fh);
-    $rec = @zlib_decode($gz);
-    if ($rec === false) return null;
-    [$wh, $rest] = array_pad(explode("\r\n\r\n", $rec, 2), 2, '');
-    $wHeaders = [];
-    foreach (array_slice(explode("\r\n", $wh), 1) as $l) {
-        [$k, $v] = array_pad(explode(':', $l, 2), 2, '');
-        $wHeaders[trim($k)] = trim($v);
-    }
-    $block = substr($rest, 0, (int)($wHeaders['Content-Length'] ?? strlen($rest)));
-    [$httpH, $body] = array_pad(explode("\r\n\r\n", $block, 2), 2, '');
-    return [$wHeaders, $httpH . "\r\n\r\n", $body, $block];
-}
-
 $short = (string)($_GET['short'] ?? '');
 if (!preg_match('/^[A-Za-z0-9]{5,12}$/', $short)) {
     http_response_code(400);
@@ -99,8 +65,8 @@ if (isset($_GET['raw'])) {
         http_response_code(403);
         exit;
     }
-    $idx = rp_index($root, $short);
-    $rec = isset($idx[$url]) ? rp_record($root, $short, $idx[$url]) : null;
+    $idx = crawl_warc_index($root, $short);
+    $rec = isset($idx[$url]) ? crawl_warc_record($root, $short, $idx[$url]) : null;
     header("Content-Security-Policy: sandbox allow-top-navigation-by-user-activation; default-src 'self' data: blob:; style-src 'self' 'unsafe-inline' data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
@@ -145,11 +111,11 @@ if ($root === false || !is_file("$root/warc/$short.warc.gz")) {
     layout_foot();
     exit;
 }
-$idx = rp_index($root, $short);
+$idx = crawl_warc_index($root, $short);
 
 /* ---- record grezzo da scaricare ----------------------------------------- */
 if (isset($_GET['dl'])) {
-    $rec = isset($idx[$url]) ? rp_record($root, $short, $idx[$url]) : null;
+    $rec = isset($idx[$url]) ? crawl_warc_record($root, $short, $idx[$url]) : null;
     if (!$rec) {
         http_response_code(404);
         exit;
@@ -168,7 +134,7 @@ echo '<div class="wrap">';
 /* ---- un record ---------------------------------------------------------- */
 if ($url !== '' && isset($idx[$url])) {
     $e = $idx[$url];
-    $rec = rp_record($root, $short, $e);
+    $rec = crawl_warc_record($root, $short, $e);
     [$wh, $httpH, $body, $block] = $rec ?? [[], '', '', ''];
     $b32 = fn(string $s) => crawl_b32(sha1($s, true));
     $blockOk = isset($wh['WARC-Block-Digest']) && $wh['WARC-Block-Digest'] === 'sha1:' . $b32($block);

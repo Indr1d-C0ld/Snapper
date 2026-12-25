@@ -216,6 +216,9 @@ sleep 3                                                  # opcache rilegge i fil
 controlla_web
 web verifica.php 200
 web prova.php 403
+web wacz.php 302
+web vista.php/x/shot.png 302
+web ricevi.php 405
 web capture.py 403 || nota "Apache serve i file .py: vedi deploy/apache-archives.conf.sample"
 [ "${SNAPPER_PROVA_GUASTO:-}" != 1 ]                     # solo per i test del ripristino
 ok "codice nuovo installato, interfaccia attiva"

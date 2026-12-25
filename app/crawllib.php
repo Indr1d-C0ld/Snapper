@@ -292,7 +292,7 @@ function crawl_fetch(string $url, array $selfIps, array $o, int $maxBytes, ?call
             CURLOPT_HTTPHEADER     => ['Accept: text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8',
                                        'Accept-Language: it-IT,it;q=0.9,en;q=0.8', 'Accept-Encoding: identity'],
             CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_TIMEOUT        => 180,
+            CURLOPT_TIMEOUT        => $o['timeout'] ?? 180,
             CURLOPT_LOW_SPEED_LIMIT => 64,
             CURLOPT_LOW_SPEED_TIME => 60,
             CURLINFO_HEADER_OUT    => true,
@@ -1007,6 +1007,42 @@ final class CrawlWarc
         sort($lines, SORT_STRING);
         file_put_contents($cdxPath, $lines ? implode("\n", $lines) . "\n" : '');
     }
+}
+
+/* lettura */
+
+/** indice CDXJ della prova: url => [offset, length, mime, status] */
+function crawl_warc_index(string $root, string $short): array
+{
+    $out = [];
+    foreach (@file("$root/warc/$short.cdxj", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $j = json_decode((string)(explode(' ', $line, 3)[2] ?? ''), true);
+        if (is_array($j) && isset($j['url'])) {
+            $out[(string)$j['url']] = $j;          // l'ultimo scambio per URL
+        }
+    }
+    return $out;
+}
+
+/** legge un record dal WARC: [intestazioni WARC, intestazioni HTTP grezze, corpo, blocco] */
+function crawl_warc_record(string $root, string $short, array $e): ?array
+{
+    $fh = @fopen("$root/warc/$short.warc.gz", 'rb');
+    if (!$fh) return null;
+    fseek($fh, (int)$e['offset']);
+    $gz = (string)fread($fh, (int)$e['length']);
+    fclose($fh);
+    $rec = @zlib_decode($gz);
+    if ($rec === false) return null;
+    [$wh, $rest] = array_pad(explode("\r\n\r\n", $rec, 2), 2, '');
+    $wHeaders = [];
+    foreach (array_slice(explode("\r\n", $wh), 1) as $l) {
+        [$k, $v] = array_pad(explode(':', $l, 2), 2, '');
+        $wHeaders[trim($k)] = trim($v);
+    }
+    $block = substr($rest, 0, (int)($wHeaders['Content-Length'] ?? strlen($rest)));
+    [$httpH, $body] = array_pad(explode("\r\n\r\n", $block, 2), 2, '');
+    return [$wHeaders, $httpH . "\r\n\r\n", $body, $block];
 }
 
 /* ---- Coda ------------------------------------------------------------- */

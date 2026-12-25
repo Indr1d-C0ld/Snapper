@@ -557,3 +557,13 @@ details.hint p{margin:.4rem 0 0;line-height:1.7}
 .frame{margin:0}
 .ledger td.tit{min-width:15rem}
 .ledger td.tit + td,.ledger .u{overflow-wrap:anywhere}
+
+/* ---- Wayback Machine, estensione ---- */
+.wb-esito{font-size:1.05rem;margin:.2rem 0 .3rem}
+#wayback form{display:inline;margin:0}
+#wayback .wk-actions{margin:.9rem 0 .6rem;justify-content:flex-start}
+#wayback .qui td{font-weight:600}
+.scheda .panel ul{margin:.3rem 0 1rem;padding-left:1.2rem}
+.scheda .panel li{margin-bottom:.35rem}
+.codice{display:flex;gap:.6rem;flex-wrap:wrap}
+.codice input{flex:1;min-width:14rem;font-family:var(--mono)}
